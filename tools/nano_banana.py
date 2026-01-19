@@ -1,0 +1,162 @@
+import time
+import requests
+import json
+from app.config import settings
+from app.logger import get_logger
+
+logger = get_logger()
+
+def generate_image(prompt: str, aspect_ratio: str = "1:1") -> str:
+    """
+    Calls Kie.ai Nano Banana Pro API to generate an image.
+    
+    Args:
+        prompt: Descriptive text for the image.
+        aspect_ratio: Image aspect ratio (e.g., "1:1", "16:9").
+        
+    Returns:
+        str: URL of the generated image.
+        
+    Raises:
+        Exception: If API key is missing or generation fails.
+    """
+    if not settings.kie_api_key:
+        msg = "Error: KIE_API_KEY not found in settings. Please add it to .env"
+        logger.error(msg)
+        return msg
+
+    base_url = "https://api.kie.ai/api/v1/jobs"
+    headers = {
+        "Authorization": f"Bearer {settings.kie_api_key}",
+        "Content-Type": "application/json"
+    }
+    
+    # 1. Create Task
+    create_url = f"{base_url}/createTask"
+    payload = {
+        "model": "nano-banana-pro",
+        "input": {
+            "prompt": prompt,
+            "aspect_ratio": aspect_ratio,
+            "resolution": "1K",
+            "output_format": "png"
+        }
+    }
+    
+    logger.info(f"[Nano Banana Pro] Sending request to {create_url}")
+    logger.debug(f"[Nano Banana Pro] Payload: {json.dumps(payload, indent=2)}")
+    
+    try:
+        resp = requests.post(create_url, headers=headers, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        
+        if data.get("code") != 200:
+            from app.events import emit
+            emit("error", f"Image generation failed: {data.get('message')}")
+            raise Exception(f"API Error: {data.get('message')}")
+            
+        task_id = data["data"]["taskId"]
+        logger.info(f"[Nano Banana Pro] Task created: {task_id}")
+        
+        # Emit lifecycle event
+        from app.events import emit
+        emit("tool", f"Image generation task created (ID: {task_id[:8]}...)")
+        
+        # Persist Job ID for recovery (simple JSONL append)
+        try:
+           import os
+           from datetime import datetime
+           job_log = os.path.join(settings.data_dir, "nano_jobs.jsonl")
+           os.makedirs(settings.data_dir, exist_ok=True)
+           with open(job_log, "a", encoding="utf-8") as f:
+               f.write(json.dumps({
+                   "task_id": task_id,
+                   "prompt": prompt,
+                   "timestamp": datetime.now().isoformat(),
+                   "status": "created"
+               }) + "\n")
+        except Exception as e:
+            logger.warning(f"Failed to persist job ID: {e}")
+        
+    except Exception as e:
+        logger.error(f"[Nano Banana Pro] Creation failed: {e}")
+        from app.events import emit
+        emit("error", f"Image generation creation failed: {str(e)}")
+        return f"Error creating image task: {str(e)}"
+        
+    # 2. Poll Status
+    emit("tool", "Waiting for image generation to complete...")
+    poll_url = f"{base_url}/recordInfo"
+    
+    start_time = time.time()
+    timeout_seconds = 60
+    attempt = 0
+    
+    while time.time() - start_time < timeout_seconds:
+        attempt += 1
+        sleep_time = min(2 * attempt, 5) # Backoff cap at 5s
+        time.sleep(sleep_time)
+        
+        try:
+            poll_resp = requests.get(f"{poll_url}?taskId={task_id}", headers=headers, timeout=10)
+            
+            # Handle transient 5xx errors
+            if 500 <= poll_resp.status_code < 600:
+                logger.warning(f"[Nano Banana Pro] Transient error {poll_resp.status_code}, retrying...")
+                continue
+                
+            poll_resp.raise_for_status()
+            p_data = poll_resp.json()
+            
+            if p_data.get("code") != 200:
+                 logger.warning(f"[Nano Banana Pro] Polling API non-200: {p_data.get('message')}")
+                 continue # Retry on API soft errors
+                 
+            state = p_data["data"]["state"]
+            logger.debug(f"[Nano Banana Pro] Task {task_id} state: {state}")
+            
+            if state == "success":
+                result_json = json.loads(p_data["data"]["resultJson"])
+                image_url = result_json["resultUrls"][0]
+                logger.info(f"[Nano Banana Pro] Success! Remote URL: {image_url}")
+                
+                # 3. Download and Save Locally
+                try:
+                    import os
+                    os.makedirs(settings.assets_dir, exist_ok=True)
+                    
+                    # Generate filename from task_id
+                    filename = f"{task_id}.png"
+                    local_path = os.path.join(settings.assets_dir, filename)
+                    
+                    logger.info(f"[Nano Banana Pro] Downloading to {local_path}...")
+                    img_resp = requests.get(image_url, stream=True, timeout=30)
+                    img_resp.raise_for_status()
+                    
+                    with open(local_path, 'wb') as f:
+                        for chunk in img_resp.iter_content(chunk_size=8192):
+                            f.write(chunk)
+                            
+                    logger.info(f"[Nano Banana Pro] Saved locally at {local_path}")
+                    return f"Image generated and saved to: {local_path} (Remote: {image_url})"
+                    
+                except Exception as e:
+                    logger.error(f"[Nano Banana Pro] Failed to download asset: {e}")
+                    # Fallback to returning remote URL if download fails
+                    return f"Image generated (Remote Only - Download Failed): {image_url}"
+
+            elif state == "fail":
+                fail_msg = p_data["data"].get("failMsg", "Unknown error")
+                logger.error(f"[Nano Banana Pro] Task failed: {fail_msg}")
+                return f"Error generating image: {fail_msg}"
+                
+        except requests.exceptions.RequestException as e:
+            logger.warning(f"[Nano Banana Pro] Network error during poll, retrying: {e}")
+            continue
+            
+        except Exception as e:
+            logger.error(f"[Nano Banana Pro] Unexpected polling error: {e}")
+            return f"Error polling image status: {str(e)}"
+            
+    return f"Error: Image generation timed out after {timeout_seconds} seconds."
