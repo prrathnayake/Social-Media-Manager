@@ -146,14 +146,7 @@ class ProjectRAG:
             logger.error(f"Failed to create FAISS index: {e}", exc_info=True)
             raise
 
-    import hashlib
-    # Try alternate import for text splitter (LangChain 0.2+ split)
-    try:
-        from langchain.text_splitter import RecursiveCharacterTextSplitter
-    except ImportError:
-        from langchain_text_splitters import RecursiveCharacterTextSplitter
-        
-    from app.config import settings
+
 
     def ingest_texts(self, texts: List[str], source: str = "manual") -> int:
         """

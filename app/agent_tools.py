@@ -11,6 +11,37 @@ from app.logger import get_logger
 from memory.preferences import PreferencesManager
 from app.config import settings
 
+from dataclasses import dataclass, field, asdict
+from enum import Enum
+from typing import Optional
+
+class PromptState(Enum):
+    GATHERING = "gathering"
+    READY = "ready"
+    GENERATING = "generating"
+
+@dataclass
+class ImageBrief:
+    """Structured container for image generation parameters."""
+    subject: Optional[str] = None
+    action: Optional[str] = None
+    scene: Optional[str] = None
+    style: Optional[str] = None
+    aspect_ratio: str = "1:1"
+    lighting: str = "balanced"
+    camera: str = "standard"
+    must_keep: str = ""
+    must_avoid: str = ""
+
+    def is_complete(self) -> bool:
+        """Check if all core fields are present."""
+        return all([self.subject, self.action, self.scene, self.style])
+
+    def missing_fields(self) -> list[str]:
+        """Return list of missing core fields."""
+        required = {"subject": self.subject, "action": self.action, "scene": self.scene, "style": self.style}
+        return [k for k, v in required.items() if not v]
+
 logger = get_logger()
 
 # Instantiate agents
@@ -79,6 +110,29 @@ Output: aspect ratio {aspect_ratio}
 """
     logger.info(f"Tool call: generate_media_asset(subject={subject}, style={style})")
     return media_proc.generate_media(final_prompt.strip(), "image")
+
+@tool
+def update_image_brief(
+    subject: Optional[str] = None,
+    action: Optional[str] = None,
+    scene: Optional[str] = None,
+    style: Optional[str] = None,
+    aspect_ratio: Optional[str] = None,
+    lighting: Optional[str] = None,
+    camera: Optional[str] = None,
+    must_keep: Optional[str] = None,
+    must_avoid: Optional[str] = None
+) -> str:
+    """
+    Update the current image brief with gathered details.
+    Use this incrementally as you learn more from the user.
+    Do NOT call generate_media_asset until the brief is complete (subject, action, scene, style).
+    """
+    # This tool is intercepted by the graph to update state.
+    # We return a JSON string of the updates.
+    updates = {k: v for k, v in locals().items() if v is not None}
+    logger.debug(f"Tool call: update_image_brief(updates={list(updates.keys())})")
+    return f"BRIEF_UPDATE: {json.dumps(updates)}"
 
 @tool
 def schedule_post(content: str, time_str: str) -> str:

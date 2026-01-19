@@ -13,42 +13,46 @@ logger = get_logger()
 PROMPTS_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts")
 
 
+
 @lru_cache(maxsize=32)
-def load_prompt(name: str) -> str:
+def load_prompt(name: str, pack: str = "default") -> str:
     """
-    Load a prompt template by name.
+    Load a prompt template by name from a specific pack.
+    Fallback to 'default' pack if not found in custom pack.
     
     Args:
-        name: Prompt name (e.g., "system", "summarize", "tools/social_post")
-              The .md extension is added automatically.
+        name: Prompt name (e.g., "main.role", "tool.nano_banana")
+        pack: Pack name subdirectory (defaults to "default")
     
     Returns:
         str: The prompt content.
-    
-    Raises:
-        FileNotFoundError: If prompt file doesn't exist.
     """
-    # Handle nested paths (e.g., "tools/social_post")
-    path = os.path.join(PROMPTS_DIR, f"{name}.md")
-    
-    if not os.path.exists(path):
-        logger.warning(f"Prompt file not found: {path}")
-        raise FileNotFoundError(f"Prompt not found: {name}")
-    
-    with open(path, "r", encoding="utf-8") as f:
-        content = f.read()
-    
-    logger.debug(f"Loaded prompt: {name} ({len(content)} chars)")
-    return content
+    # 1. Try custom pack
+    if pack != "default":
+        path = os.path.join(PROMPTS_DIR, pack, f"{name}.md")
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+
+    # 2. Fallback to default pack
+    path = os.path.join(PROMPTS_DIR, "default", f"{name}.md")
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+
+    logger.warning(f"Prompt file not found: {name} (pack: {pack})")
+    raise FileNotFoundError(f"Prompt not found: {name}")
 
 
-def get_system_prompt() -> str:
-    """Get the main system prompt, with fallback."""
-    try:
-        return load_prompt("system")
-    except FileNotFoundError:
-        logger.warning("System prompt not found, using default")
-        return "You are a helpful CLI assistant."
+def get_modular_prompt(parts: list[str], pack: str = "default") -> str:
+    """Load and join multiple prompt parts."""
+    content = []
+    for p in parts:
+        try:
+            content.append(load_prompt(p, pack))
+        except FileNotFoundError:
+            continue
+    return "\n\n".join(content)
 
 
 def get_summarize_prompt() -> str:
@@ -60,6 +64,6 @@ def get_summarize_prompt() -> str:
 
 
 def clear_prompt_cache():
-    """Clear the cached prompts (useful if files change at runtime)."""
+    """Clear the cached prompts."""
     load_prompt.cache_clear()
     logger.debug("Prompt cache cleared")

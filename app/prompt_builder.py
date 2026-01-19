@@ -20,72 +20,96 @@ def _truncate(text: str, budget: int) -> str:
 
 def build_messages(
     *,
-    system_prompt: str,
-    project_prompt: str = "",
+    pack: str = "default",
     summary: str = "",
     retrieved_docs: str = "",     # RAG content
     retrieved_memories: str = "", # Organic memory content
-    pinned_memories: str = "",    # User-Managed Pinned Memories
+    pinned_memories: str = "",    # User-Managed Pinned Memories (Behavior Rules)
+    image_brief: Optional[dict] = None, # Current progress on image details
     recent_messages: List[Any],   # List of (role, content) tuples or Message objects
     user_input: str,
     tool_messages: Optional[List[BaseMessage]] = None,
     debug_dump: bool = False
 ) -> List[BaseMessage]:
     """
-    Deterministically assemble the message list for the LLM.
+    Deterministically assemble the message list for the LLM following the 
+    Agent Zero adaptation plan.
     """
+    from app.prompts import get_modular_prompt, load_prompt
+    from app.events import emit
+    
     messages = []
     
-    # 1. System Rules
-    if system_prompt:
-        messages.append(SystemMessage(content=system_prompt))
-        
-    # 2. Project Rules
-    if project_prompt:
-        messages.append(SystemMessage(content=f"PROJECT CONTEXT:\n{project_prompt}"))
-
-    # 3. User-Managed (Pinned) Memory - High Priority
+    # --- STAGE 1: CORE IDENTITY ---
+    emit("agent", "Building system core (role + communication)...")
+    core_content = get_modular_prompt(["main.role", "main.communication"], pack)
+    messages.append(SystemMessage(content=core_content))
+    
+    # --- STAGE 2: BEHAVIOR RULES ---
     if pinned_memories:
-        messages.append(SystemMessage(content=f"USER-MANAGED MEMORY (Must Follow):\n{pinned_memories}"))
+        emit("agent", "Injecting user-managed behavior rules...")
+        messages.append(SystemMessage(content=f"# BEHAVIOR RULES (Must Follow)\n{pinned_memories}"))
+    else:
+        messages.append(SystemMessage(content="# BEHAVIOR RULES\n(No specific behavior overrides active)"))
 
-    # 4. Long-Term Memory (Organic)
-    if retrieved_memories:
-        content = _truncate(retrieved_memories, BUDGET_MEMORY)
-        messages.append(SystemMessage(content=f"LONG-TERM MEMORY (Facts/Learnings):\n{content}"))
+    # --- STAGE 3: ENVIRONMENT & SOLVING ---
+    emit("agent", "Setting environment constraints...")
+    env_content = get_modular_prompt(["main.solving", "main.environment"], pack)
+    messages.append(SystemMessage(content=env_content))
 
-    # 4. Project Knowledge (RAG)
-    if retrieved_docs:
-        content = _truncate(retrieved_docs, BUDGET_RAG)
-        messages.append(SystemMessage(content=f"PROJECT KNOWLEDGE (RAG):\n{content}"))
+    # --- STAGE 4: TOOLS & CONTRACTS ---
+    emit("agent", "Loading tool contracts...")
+    # Base tool policy
+    tool_policy = load_prompt("tools", pack)
+    # Active tool contracts (we include all core ones for now, but could filter based on availability)
+    tool_contracts = get_modular_prompt(["tools/nano_banana", "tools/social_post"], pack)
+    
+    tools_section = [tool_policy, tool_contracts]
+    if image_brief:
+        brief_str = "\n".join([f"- {k}: {v or 'MISSING'}" for k, v in image_brief.items()])
+        tools_section.append(f"## CURRENT IMAGE BRIEF PROGRESS:\n{brief_str}")
+        
+    messages.append(SystemMessage(content="\n\n".join(tools_section)))
 
-    # 5. Conversation Summary
-    if summary:
-        content = _truncate(summary, BUDGET_SUMMARY)
-        messages.append(SystemMessage(content=f"CONVERSATION SUMMARY:\n{content}"))
+    # --- STAGE 5: RETRIEVED CONTEXT ---
+    if retrieved_memories or retrieved_docs:
+        emit("agent", "Integrating retrieved knowledge and memory...")
+        
+        ctx_parts = ["# RETRIEVED CONTEXT"]
+        
+        if retrieved_memories:
+            content = _truncate(retrieved_memories, BUDGET_MEMORY)
+            ctx_parts.append(f"## FACTUAL MEMORY:\n{content}")
+            
+        if retrieved_docs:
+            content = _truncate(retrieved_docs, BUDGET_RAG)
+            ctx_parts.append(f"## PROJECT KNOWLEDGE:\n{content}")
+            
+        messages.append(SystemMessage(content="\n\n".join(ctx_parts)))
 
-    # 6. Recent Messages
-    # recent_messages might be tuples (role, content) or Message objects
-    for item in recent_messages:
-        if isinstance(item, tuple):
-            role, content = item
-            if role == "user":
-                messages.append(HumanMessage(content=content))
-            else:
-                messages.append(AIMessage(content=content))
-        elif isinstance(item, BaseMessage):
-            messages.append(item)
+    # --- STAGE 6: CONVERSATION HISTORY ---
+    if summary or recent_messages:
+        emit("agent", "Building conversation timeline...")
+        
+        if summary:
+            content = _truncate(summary, BUDGET_SUMMARY)
+            messages.append(SystemMessage(content=f"# CONVERSATION SUMMARY\n{content}"))
 
-    # 7. User Input
-    # Note: If we are in a tool loop (tool_messages exists), the user_input is usually 
-    # already part of the history or we might need to be careful not to duplicate.
-    # Typically in LangGraph 'respond' node, user_input is the *current* turn.
-    # But if we have tool outputs, it means we already sent user_input once.
-    # The logic in graph.py typically appends current input to the end.
-    # Let's assume user_input is ALWAYS the latest human message to be added.
+        # Add recent message history
+        for item in recent_messages:
+            if isinstance(item, tuple):
+                role, content = item
+                if role == "user":
+                    messages.append(HumanMessage(content=content))
+                else:
+                    messages.append(AIMessage(content=content))
+            elif isinstance(item, BaseMessage):
+                messages.append(item)
+
+    # --- STAGE 7: CURRENT INPUT ---
     messages.append(HumanMessage(content=user_input))
 
-    # 8. Tool Messages (If we are in the second pass of a loop)
-    # These effectively come AFTER the user input in the chat history for the model to see result.
+    # --- STAGE 8: TOOL RESULTS (Iteration Pass) ---
     if tool_messages:
         messages.extend(tool_messages)
 

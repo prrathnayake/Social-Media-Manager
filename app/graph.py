@@ -37,6 +37,7 @@ class State(TypedDict):
     summary: str
     preferences: str
     recent: List[Tuple[str, str]]
+    image_brief: dict # Stores structured ImageBrief data as dict
     answer: str
 
 
@@ -64,8 +65,8 @@ def build_graph(
     rag_tool = make_rag_search_tool(rag)
     
     # Import agent tools locally
-    from app.agent_tools import generate_social_content, generate_media_asset, schedule_post
-    tools = [calc, rag_tool, generate_social_content, generate_media_asset, schedule_post]
+    from app.agent_tools import generate_social_content, generate_media_asset, schedule_post, update_image_brief
+    tools = [calc, rag_tool, generate_social_content, generate_media_asset, schedule_post, update_image_brief]
     
     # Add save_memory tool if organic_memory is available
     if organic_memory:
@@ -183,16 +184,21 @@ def build_graph(
         logger.debug("Respond node: generating response")
         emit("respond", "Planning response")
         state.setdefault("answer", "")
+        state.setdefault("image_brief", {
+            "subject": None, "action": None, "scene": None, "style": None,
+            "aspect_ratio": "1:1", "lighting": "balanced", "camera": "standard",
+            "must_keep": "", "must_avoid": ""
+        })
         
         try:
-            # Build initial message context using the new module
+            # Build initial message context using the new modular Prompt Pack system
             msgs = build_messages(
-                system_prompt=settings.system_prompt,
-                project_prompt=state.get("preferences", ""), # Treating preferences as project/brand rules
+                pack="default", # Could be configurable in settings later
                 summary=state.get("summary", ""),
                 retrieved_docs=state.get("retrieved_docs", ""),
                 retrieved_memories=state.get("organic_memories", ""),
                 pinned_memories=state.get("pinned_memories", ""),
+                image_brief=state.get("image_brief"),
                 recent_messages=state.get("recent", []),
                 user_input=state["user_input"],
                 debug_dump=True
@@ -243,8 +249,22 @@ def build_graph(
                             result = schedule_post.invoke(args)
                         elif name == "save_memory":
                             result = save_memory.invoke(args)
+                        elif name == "update_image_brief":
+                            result = update_image_brief.invoke(args)
+                            # Actual update happens when we parse BRIEF_UPDATE below
                         else:
                             result = f"Error: unknown tool {name}"
+                            
+                        # Intercept brief updates to update state
+                        if isinstance(result, str) and result.startswith("BRIEF_UPDATE: "):
+                            try:
+                                json_str = result.replace("BRIEF_UPDATE: ", "")
+                                updates = json.loads(json_str)
+                                state["image_brief"].update(updates)
+                                logger.debug(f"Updated state['image_brief'] with {len(updates)} field(s)")
+                                result = "Brief updated successfully."
+                            except Exception as e:
+                                logger.error(f"Failed to parse brief update: {e}")
                             
                     except Exception as e:
                         logger.error(f"Tool execution error for {name}: {e}", exc_info=True)
