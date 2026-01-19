@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import List, Tuple, Optional
 import sqlite3
 from app.logger import get_logger
+from app.security import crypto  # Import security module
 
 # Initialize logger
 logger = get_logger()
@@ -25,46 +26,15 @@ class MemoryStore:
     def add_message(self, conversation_id: str, role: str, content: str) -> None:
         """
         Add a message to the conversation history in the database.
-        
-        This function inserts a new message record into the 'messages' table.
-        Each message is associated with a conversation_id (UUID), has a role
-        (either 'user' or 'assistant'), and contains the message text. The
-        database automatically adds a timestamp via DEFAULT CURRENT_TIMESTAMP.
-        
-        The function uses parameterized queries (? placeholders) to prevent
-        SQL injection attacks. After insertion, it commits the transaction
-        to ensure the message is persisted.
-        
-        Args:
-            conversation_id: Unique identifier (typically UUID string) for the
-                           conversation thread. All messages in a conversation
-                           share the same conversation_id.
-            role: Message role, must be 'user' or 'assistant'. The 'user' role
-                 represents human input, 'assistant' represents AI responses.
-            content: The actual message text content. Can be any length, stored
-                    as TEXT in SQLite.
-        
-        Returns:
-            None: This function modifies the database but returns nothing.
-        
-        Raises:
-            sqlite3.Error: If the database operation fails (connection lost,
-                          constraint violation, etc.)
-        
-        Side Effects:
-            - Inserts a row into the 'messages' table
-            - Commits the transaction
-            - Logs the operation for debugging
-        
-        Example:
-            >>> store.add_message("abc-123", "user", "Hello, how are you?")
-            >>> store.add_message("abc-123", "assistant", "I'm doing well!")
         """
         logger.debug(f"Adding message to conversation {conversation_id[:8]}... (role={role}, len={len(content)})")
         try:
+            # ENCRYPT
+            encrypted_content = crypto.encrypt(content)
+            
             self.conn.execute(
                 "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)",
-                (conversation_id, role, content),
+                (conversation_id, role, encrypted_content),
             )
             self.conn.commit()
             logger.debug(f"Message added successfully")
@@ -75,38 +45,6 @@ class MemoryStore:
     def get_recent(self, conversation_id: str, limit: int) -> List[Tuple[str, str]]:
         """
         Retrieve the most recent messages from a conversation thread.
-        
-        This function fetches the last N messages (where N = limit) from a
-        conversation, ordered by insertion time. It queries messages in descending
-        order (newest first) then reverses them to return chronological order
-        (oldest first), which is the natural order for conversation context.
-        
-        The function is used to build context for the LLM by including recent
-        conversation history. This prevents the need to send the entire conversation
-        history every time, reducing token usage and improving performance.
-        
-        Args:
-            conversation_id: The UUID string identifying the conversation thread.
-                           Only messages with this ID will be retrieved.
-            limit: Maximum number of messages to return. Typical values are 10-20.
-                  If the conversation has fewer messages than limit, all messages
-                  are returned. If limit is 0, returns empty list.
-        
-        Returns:
-            List[Tuple[str, str]]: List of (role, content) tuples in chronological
-                                  order. Each tuple contains:
-                                  - role: 'user' or 'assistant'
-                                  - content: The message text
-                                  Example: [('user', 'Hello'), ('assistant', 'Hi!')]
-        
-        Raises:
-            sqlite3.Error: If database query fails
-        
-        Example:
-            >>> messages = store.get_recent("abc-123", limit=5)
-            >>> # Returns last 5 messages, oldest first
-            >>> for role, content in messages:
-            ...     print(f"{role}: {content}")
         """
         logger.debug(f"Getting recent {limit} messages for conversation {conversation_id[:8]}...")
         try:
@@ -115,7 +53,13 @@ class MemoryStore:
                 (conversation_id, limit),
             )
             rows = cur.fetchall()
-            result = list(reversed(rows))  # Reverse to get chronological order
+            
+            # DECRYPT
+            decrypted_rows = []
+            for role, encrypted_content in rows:
+                decrypted_rows.append((role, crypto.decrypt(encrypted_content)))
+                
+            result = list(reversed(decrypted_rows))  # Reverse to get chronological order
             logger.debug(f"Retrieved {len(result)} recent messages")
             return result
         except Exception as e:
@@ -125,37 +69,6 @@ class MemoryStore:
     def get_full_text(self, conversation_id: str) -> str:
         """
         Retrieve the complete conversation history as a formatted string.
-        
-        This function fetches ALL messages from a conversation (no limit) and
-        formats them as a single string. Each message is formatted as "role: content"
-        on a single line. Messages are ordered chronologically (oldest first).
-        
-        This is primarily used for generating conversation summaries when the
-        conversation becomes too long. The full text is sent to the LLM to create
-        a condensed summary that preserves important information.
-        
-        Warning: For very long conversations, this can return a very large string.
-        The summary generation process uses this, so it's acceptable, but be
-        mindful of memory usage for extremely long conversations.
-        
-        Args:
-            conversation_id: The UUID string identifying the conversation thread.
-                           All messages with this ID will be retrieved.
-        
-        Returns:
-            str: A formatted string containing all messages, one per line.
-                 Format: "role: content\nrole: content\n..."
-                 Example: "user: Hello\nassistant: Hi there!\nuser: How are you?"
-                 Returns empty string if conversation has no messages.
-        
-        Raises:
-            sqlite3.Error: If database query fails
-        
-        Example:
-            >>> full_text = store.get_full_text("abc-123")
-            >>> # Returns: "user: Hello\nassistant: Hi!\nuser: How are you?"
-            >>> len(full_text)  # Used to check if summary is needed
-            45
         """
         logger.debug(f"Getting full conversation text for {conversation_id[:8]}...")
         try:
@@ -164,7 +77,11 @@ class MemoryStore:
                 (conversation_id,),
             )
             rows = cur.fetchall()
-            result = "\n".join([f"{r}: {c}" for r, c in rows])
+            
+            # DECRYPT
+            decrypted_rows = [(r, crypto.decrypt(c)) for r, c in rows]
+            
+            result = "\n".join([f"{r}: {c}" for r, c in decrypted_rows])
             logger.debug(f"Retrieved full conversation ({len(result)} chars)")
             return result
         except Exception as e:
@@ -174,34 +91,6 @@ class MemoryStore:
     def get_summary(self, conversation_id: str) -> str:
         """
         Retrieve the rolling summary for a conversation thread.
-        
-        A rolling summary is a condensed version of a conversation that preserves
-        important information like user preferences, project goals, decisions made,
-        and open questions. Summaries are generated automatically when conversations
-        exceed a character threshold (see summary_trigger_chars in config).
-        
-        The summary is stored separately from messages and is updated (not appended)
-        each time a new summary is generated. This allows the system to maintain
-        context without including the entire conversation history in every LLM call.
-        
-        Args:
-            conversation_id: The UUID string identifying the conversation thread.
-                           Each conversation can have at most one summary.
-        
-        Returns:
-            str: The summary text if one exists, otherwise an empty string ("").
-                 The summary is typically a bullet-point list or short paragraph
-                 generated by the LLM summarizing the conversation.
-        
-        Raises:
-            sqlite3.Error: If database query fails
-        
-        Example:
-            >>> summary = store.get_summary("abc-123")
-            >>> if summary:
-            ...     print("Using existing summary")
-            ... else:
-            ...     print("No summary yet, using full history")
         """
         logger.debug(f"Getting summary for conversation {conversation_id[:8]}...")
         try:
@@ -211,8 +100,10 @@ class MemoryStore:
             )
             row = cur.fetchone()
             if row:
-                logger.debug(f"Found summary ({len(row[0])} chars)")
-                return row[0]
+                # DECRYPT
+                summary = crypto.decrypt(row[0])
+                logger.debug(f"Found summary ({len(summary)} chars)")
+                return summary
             else:
                 logger.debug("No summary found")
                 return ""
@@ -223,46 +114,16 @@ class MemoryStore:
     def set_summary(self, conversation_id: str, summary: str) -> None:
         """
         Store or update the rolling summary for a conversation thread.
-        
-        This function uses SQLite's INSERT ... ON CONFLICT syntax to handle both
-        initial creation and updates in a single operation. If a summary already
-        exists for the conversation_id, it's replaced with the new summary and the
-        updated_at timestamp is refreshed. If no summary exists, a new row is inserted.
-        
-        The summary is typically generated by the LLM when a conversation exceeds
-        the character threshold. This allows the system to maintain context without
-        sending the entire conversation history in every request.
-        
-        Args:
-            conversation_id: The UUID string identifying the conversation thread.
-                           This serves as the primary key in the summaries table.
-            summary: The summary text to store. This is typically generated by the
-                   LLM and contains bullet points or short paragraphs summarizing
-                   key information from the conversation. Can be any length.
-        
-        Returns:
-            None: This function modifies the database but returns nothing.
-        
-        Raises:
-            sqlite3.Error: If database operation fails (connection lost, etc.)
-        
-        Side Effects:
-            - Inserts or updates a row in the 'summaries' table
-            - Updates the updated_at timestamp to CURRENT_TIMESTAMP
-            - Commits the transaction
-            - Logs the operation
-        
-        Example:
-            >>> summary = "- User prefers Python over JavaScript\n- Project goal: Build CLI tool"
-            >>> store.set_summary("abc-123", summary)
-            >>> # Summary is now stored and will be retrieved by get_summary()
         """
         logger.info(f"Setting summary for conversation {conversation_id[:8]}... ({len(summary)} chars)")
         try:
+            # ENCRYPT
+            encrypted_summary = crypto.encrypt(summary)
+            
             self.conn.execute(
                 "INSERT INTO summaries(conversation_id, summary) VALUES(?, ?) "
                 "ON CONFLICT(conversation_id) DO UPDATE SET summary=excluded.summary, updated_at=CURRENT_TIMESTAMP",
-                (conversation_id, summary),
+                (conversation_id, encrypted_summary),
             )
             self.conn.commit()
             logger.debug("Summary saved successfully")
@@ -288,9 +149,15 @@ class MemoryStore:
                 LIMIT ?
             """
             cur = self.conn.execute(query, (limit,))
-            return [(row[0], "Recent", row[2]) for row in cur.fetchall()]
-        except Exception as e:
-            return [(row[0], "Recent", row[2]) for row in cur.fetchall()]
+            # DECRYPT summary in preview
+            results = []
+            for row in cur.fetchall():
+                cid = row[0]
+                summary = row[2]
+                if summary != 'No summary':
+                    summary = crypto.decrypt(summary)
+                results.append((cid, "Recent", summary))
+            return results
         except Exception as e:
             logger.error(f"Failed to list conversations: {e}")
             return []
@@ -308,18 +175,32 @@ class MemoryStore:
                 content TEXT,
                 type TEXT DEFAULT 'fact',
                 source TEXT DEFAULT 'agent',
+                importance INTEGER DEFAULT 3,
+                expires_at TIMESTAMP,
                 is_active BOOLEAN DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
         # Basic migration: check if columns exist, if not add them
         try:
-            self.conn.execute("SELECT type FROM organic_memories LIMIT 1")
+            self.conn.execute("SELECT importance FROM organic_memories LIMIT 1")
         except:
             # Add missing columns
-            self.conn.execute("ALTER TABLE organic_memories ADD COLUMN type TEXT DEFAULT 'fact'")
-            self.conn.execute("ALTER TABLE organic_memories ADD COLUMN source TEXT DEFAULT 'agent'")
-            self.conn.execute("ALTER TABLE organic_memories ADD COLUMN is_active BOOLEAN DEFAULT 1")
+            try:
+                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN type TEXT DEFAULT 'fact'")
+            except: pass
+            try:
+                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN source TEXT DEFAULT 'agent'")
+            except: pass
+            try:
+                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN is_active BOOLEAN DEFAULT 1")
+            except: pass
+            try:
+                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN importance INTEGER DEFAULT 3")
+            except: pass
+            try:
+                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN expires_at TIMESTAMP")
+            except: pass
     
     def get_all_memories(self) -> List[str]:
         """Fetch all ACTIVE organic memories for rebuilding index."""
@@ -327,7 +208,8 @@ class MemoryStore:
             cur = self.conn.execute(
                 "SELECT content FROM organic_memories WHERE is_active=1 ORDER BY created_at DESC"
             )
-            return [row[0] for row in cur.fetchall()]
+            # DECRYPT
+            return [crypto.decrypt(row[0]) for row in cur.fetchall()]
         except Exception:
             return []
 
@@ -338,7 +220,11 @@ class MemoryStore:
                 "SELECT id, content, type, source FROM organic_memories WHERE is_active=1 ORDER BY created_at DESC LIMIT ?",
                 (limit,)
             )
-            return cur.fetchall()
+            # DECRYPT content
+            results = []
+            for row in cur.fetchall():
+                results.append((row[0], crypto.decrypt(row[1]), row[2], row[3]))
+            return results
         except Exception:
             return []
 
@@ -348,26 +234,32 @@ class MemoryStore:
             cur = self.conn.execute(
                 "SELECT content FROM organic_memories WHERE is_active=1 AND source='user' ORDER BY created_at DESC"
             )
-            return [row[0] for row in cur.fetchall()]
+            # DECRYPT
+            return [crypto.decrypt(row[0]) for row in cur.fetchall()]
         except Exception:
             return []
 
-    def add_organic_memory(self, content: str, source: str = "agent", mem_type: str = "fact") -> None:
+    def add_organic_memory(
+        self, 
+        content: str, 
+        source: str = "agent", 
+        mem_type: str = "fact",
+        importance: int = 3,
+        expires_at: Optional[str] = None
+    ) -> None:
         """
         Add a persistent organic memory.
-        
-        Args:
-            content: The memory text
-            source: Source of memory ('user' or 'agent')
-            mem_type: Type classification ('fact', 'preference', 'brand_rule', 'decision')
         """
         try:
+            # ENCRYPT
+            encrypted_content = crypto.encrypt(content)
+            
             self.conn.execute(
-                "INSERT INTO organic_memories (content, source, type) VALUES (?, ?, ?)",
-                (content, source, mem_type)
+                "INSERT INTO organic_memories (content, source, type, importance, expires_at) VALUES (?, ?, ?, ?, ?)",
+                (encrypted_content, source, mem_type, importance, expires_at)
             )
             self.conn.commit()
-            logger.info(f"Added organic memory (source={source}, type={mem_type})")
+            logger.info(f"Added organic memory (source={source}, type={mem_type}, rating={importance})")
         except Exception as e:
             logger.error(f"Failed to add organic memory: {e}")
 
@@ -376,12 +268,26 @@ class MemoryStore:
         Soft-delete an organic memory by content (agent tool usage).
         """
         try:
-            cur = self.conn.execute(
-                "UPDATE organic_memories SET is_active=0 WHERE content = ?",
-                (content,)
-            )
-            self.conn.commit()
-            return cur.rowcount > 0
+            # ENCRYPT query too, since DB stores encrypted
+            # BUT this is tricky. Encryption is non-deterministic (random IV).
+            # searching by crypto.encrypt(content) WON'T WORK with Fernet.
+            # We must iterate and verify, OR rely on IDs (better).
+            # For now, simplistic approach: we actually can't easily search by content with non-deterministic encryption
+            # unless we bring all rows to memory.
+            # FIX: We will scan active memories, decrypt, match, then delete by ID.
+            
+            target_id = None
+            cur = self.conn.execute("SELECT id, content FROM organic_memories WHERE is_active=1")
+            for row in cur.fetchall():
+                decrypted = crypto.decrypt(row[1])
+                if decrypted == content:
+                    target_id = row[0]
+                    break
+            
+            if target_id:
+                return self.delete_memory_by_id(target_id)
+            return False
+
         except Exception as e:
             logger.error(f"Failed to delete organic memory: {e}")
             return False

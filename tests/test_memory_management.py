@@ -34,8 +34,15 @@ class TestMemoryManagement(unittest.TestCase):
         # Mock API key for organic memory
         self.api_key = os.getenv("OPENAI_API_KEY", "test-key")
         
+        # Global settings patch
+        self.settings_patcher = patch('app.config.settings')
+        self.mock_settings = self.settings_patcher.start()
+        self.mock_settings.embedding_model = 'text-embedding-ada-002'
+        self.mock_settings.openai_api_key = 'test-key'
+        
     def tearDown(self):
         """Clean up temporary directory"""
+        self.settings_patcher.stop()
         self.conn.close()
         shutil.rmtree(self.test_dir, ignore_errors=True)
     
@@ -45,8 +52,7 @@ class TestMemoryManagement(unittest.TestCase):
         preference = "User prefers dark mode"
         
         # Patch embedding_model at settings level before OrganicMemory init
-        with patch('memory.organic.OpenAIEmbeddings') as mock_embeddings_class, \
-             patch('app.config.settings.embedding_model', 'text-embedding-ada-002'):
+        with patch('memory.organic.OpenAIEmbeddings') as mock_embeddings_class:
             
             mock_embeddings_class.return_value = MockEmbeddings()
             
@@ -61,8 +67,7 @@ class TestMemoryManagement(unittest.TestCase):
         """Test that a remembered preference can be retrieved in later turns"""
         preference = "User prefers Twitter posts under 240 characters"
         
-        with patch('memory.organic.OpenAIEmbeddings') as mock_embeddings_class, \
-             patch('app.config.settings.embedding_model', 'text-embedding-ada-002'):
+        with patch('memory.organic.OpenAIEmbeddings') as mock_embeddings_class:
             
             mock_embeddings_class.return_value = MockEmbeddings()
             
@@ -80,8 +85,7 @@ class TestMemoryManagement(unittest.TestCase):
         memory1 = "User's brand color is blue"
         memory2 = "User posts every Monday"
         
-        with patch('memory.organic.OpenAIEmbeddings') as mock_embeddings_class, \
-             patch('app.config.settings.embedding_model', 'text-embedding-ada-002'):
+        with patch('memory.organic.OpenAIEmbeddings') as mock_embeddings_class:
             
             mock_embeddings_class.return_value = MockEmbeddings()
             
@@ -109,8 +113,7 @@ class TestMemoryManagement(unittest.TestCase):
         """Test that forgotten memories are not retrieved"""
         memory = "User prefers Instagram over Facebook"
         
-        with patch('memory.organic.OpenAIEmbeddings') as mock_embeddings_class, \
-             patch('app.config.settings.embedding_model', 'text-embedding-ada-002'):
+        with patch('memory.organic.OpenAIEmbeddings') as mock_embeddings_class:
             
             mock_embeddings_class.return_value = MockEmbeddings()
             

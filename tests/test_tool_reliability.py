@@ -13,6 +13,19 @@ class TestToolReliability(unittest.TestCase):
     def setUp(self):
         """Initialize media processor"""
         self.media_proc = MediaProcessor()
+        
+        # Patch settings to ensure API key exists
+        self.settings_patcher = patch('tools.nano_banana.settings')
+        self.mock_settings = self.settings_patcher.start()
+        self.mock_settings.kie_api_key = "test-api-key"
+        self.mock_settings.tavily_api_key = "test-tavily-key"
+        self.mock_settings.openai_api_key = "test-openai-key"
+        self.mock_settings.embedding_model = "text-embedding-3-small"
+        self.mock_settings.data_dir = "tmp/data"
+        self.mock_settings.assets_dir = "tmp/assets"
+
+    def tearDown(self):
+        self.settings_patcher.stop()
     
     def test_job_creation(self):
         """Test that image generation creates a job successfully"""

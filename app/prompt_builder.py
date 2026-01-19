@@ -25,7 +25,10 @@ def build_messages(
     retrieved_docs: str = "",     # RAG content
     retrieved_memories: str = "", # Organic memory content
     pinned_memories: str = "",    # User-Managed Pinned Memories (Behavior Rules)
+    verified_notes: str = "",     # Phase 3: Research
+    design_patterns: str = "",    # Phase 3: Inspiration
     image_brief: Optional[dict] = None, # Current progress on image details
+    prompt_state: str = "GATHERING", # Phase 4: Prompt State Machine
     recent_messages: List[Any],   # List of (role, content) tuples or Message objects
     user_input: str,
     tool_messages: Optional[List[BaseMessage]] = None,
@@ -69,6 +72,20 @@ def build_messages(
         brief_str = "\n".join([f"- {k}: {v or 'MISSING'}" for k, v in image_brief.items()])
         tools_section.append(f"## CURRENT IMAGE BRIEF PROGRESS:\n{brief_str}")
         
+        # --- PHASE 4: STATE MACHINE ENFORCEMENT ---
+        if prompt_state == "GATHERING":
+            tools_section.append("""
+# STATE: GATHERING (STRICT)
+You are currently GATHERING requirements.
+CRITICAL: You are NOT colored authorized to call `generate_media_asset` yet.
+ACTION: Ask 1-3 targeted clarifying questions to fill the 'MISSING' fields above.
+""")
+        elif prompt_state == "READY":
+             tools_section.append("""
+# STATE: READY
+The brief is complete. You are authorized to call `generate_media_asset` now.
+""")
+        
     messages.append(SystemMessage(content="\n\n".join(tools_section)))
 
     # --- STAGE 5: RETRIEVED CONTEXT ---
@@ -106,7 +123,18 @@ def build_messages(
             elif isinstance(item, BaseMessage):
                 messages.append(item)
 
-    # --- STAGE 7: CURRENT INPUT ---
+    # --- STAGE 7: VERIFIED PIPELINE INPUTS (Phase 3) ---
+    if verified_notes or design_patterns:
+        emit("agent", "Injecting verified research & patterns...")
+        parts = []
+        if verified_notes:
+            parts.append(f"# VERIFIED RESEARCH NOTES\nUse these facts as the source of truth:\n{verified_notes}")
+        if design_patterns:
+            parts.append(f"# DESIGN PATTERNS\nFollow these structures (do not copy verbatim, use as template):\n{design_patterns}")
+            
+        messages.append(SystemMessage(content="\n\n".join(parts)))
+
+    # --- STAGE 8: CURRENT INPUT ---
     messages.append(HumanMessage(content=user_input))
 
     # --- STAGE 8: TOOL RESULTS (Iteration Pass) ---

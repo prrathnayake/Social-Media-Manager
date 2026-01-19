@@ -13,7 +13,33 @@ from app.config import settings
 
 from dataclasses import dataclass, field, asdict
 from enum import Enum
-from typing import Optional
+from typing import Optional, List
+from langchain_community.tools.tavily_search import TavilySearchResults
+
+@tool
+def search_web(query: str) -> str:
+    """
+    Search the web for real-time information.
+    Useful for checking news, stats, pricing, or verifying facts.
+    """
+    try:
+        if not settings.tavily_api_key:
+             return "Error: TAVILY_API_KEY not configured."
+        
+        tool = TavilySearchResults(
+            max_results=3,
+            tavily_api_key=settings.tavily_api_key
+        )
+        results = tool.invoke({"query": query})
+        
+        # Format results
+        out = []
+        for r in results:
+            out.append(f"- {r.get('content')} (Source: {r.get('url')})")
+        return "\n".join(out)
+    except Exception as e:
+        logger.error(f"Search failed: {e}")
+        return f"Search error: {e}"
 
 class PromptState(Enum):
     GATHERING = "gathering"
@@ -97,6 +123,18 @@ def generate_media_asset(
     Returns:
         str: URL or path to the generated asset.
     """
+    # Strict Validation
+    missing = []
+    if not subject or len(subject) < 3: missing.append("subject")
+    if not action or len(action) < 3: missing.append("action")
+    if not scene or len(scene) < 3: missing.append("scene")
+    if not style or len(style) < 3: missing.append("style")
+    
+    if missing:
+        error_msg = f"TRANSITION DENIED: Cannot generate image. Missing required fields: {', '.join(missing)}. Please GATHER these details first."
+        logger.warning(f"Generation blocked: {error_msg}")
+        return error_msg
+
     # Build Constraint-First Prompt
     final_prompt = f"""
 Main subject: {subject}

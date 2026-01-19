@@ -28,6 +28,8 @@ class Settings(BaseModel):
     """
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     kie_api_key: str = os.getenv("KIE_API_KEY", "")
+    tavily_api_key: str = os.getenv("TAVILY_API_KEY", "")
+    encryption_key: str = os.getenv("ENCRYPTION_KEY", "")
     model: str = os.getenv("OPENAI_MODEL", "gpt-4o")
     utility_model: str = os.getenv("OPENAI_UTILITY_MODEL", "gpt-4o-mini")
     embedding_model: str = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")

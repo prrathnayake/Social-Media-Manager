@@ -1,0 +1,64 @@
+"""
+Test Knowledge Promotion (Phase 6)
+Verifies that MemoryRater correctly identifies and promotes RAG knowledge.
+"""
+import unittest
+from unittest.mock import MagicMock, patch
+from langchain_core.messages import AIMessage
+from app.processors import MemoryRater
+import json
+
+class TestKnowledgePromotion(unittest.TestCase):
+    
+    def setUp(self):
+        self.mock_llm = MagicMock()
+        self.rater = MemoryRater(self.mock_llm)
+        
+    def test_rater_promotes_rag_knowledge(self):
+        """Verify rater extracts info from RAG context with source='rag'"""
+        conversation = "User: config for encryption?\nAssistant: Use ENCRYPTION_KEY."
+        rag_context = "PROJECT KNOWLEDGE: The system uses AES-128 Fernet encryption controlled by the ENCRYPTION_KEY env var."
+        
+        # Mock LLM Response
+        mock_response = {
+            "memories": [
+                {
+                    "content": "System uses AES-128 Fernet encryption",
+                    "type": "fact",
+                    "source": "rag",
+                    "importance": 5,
+                    "expires_in_days": None
+                }
+            ]
+        }
+        self.mock_llm.invoke.return_value = AIMessage(content=json.dumps(mock_response))
+        
+        # Run
+        result = self.rater.run(conversation, rag_context)
+        
+        # Assertions
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['source'], 'rag')
+        self.assertEqual(result[0]['content'], "System uses AES-128 Fernet encryption")
+        
+        # Verify Prompt Construction
+        args, _ = self.mock_llm.invoke.call_args
+        messages = args[0]
+        # Check human message contains RAG context
+        self.assertIn("RETRIEVED PROJECT KNOWLEDGE", messages[1].content)
+        self.assertIn(rag_context, messages[1].content)
+
+    def test_rater_ignores_empty_rag(self):
+        """Verify prompt doesn't include RAG section if empty"""
+        conversation = "User: Hi"
+        
+        self.mock_llm.invoke.return_value = AIMessage(content='{"memories": []}')
+        
+        self.rater.run(conversation, "")
+        
+        args, _ = self.mock_llm.invoke.call_args
+        messages = args[0]
+        self.assertNotIn("RETRIEVED PROJECT KNOWLEDGE", messages[1].content)
+
+if __name__ == '__main__':
+    unittest.main()

@@ -50,7 +50,14 @@ class OrganicMemory:
         # Save fresh index
         self.vs.save_local(self.index_dir)
 
-    def add_memory(self, content: str, source: str = "agent", mem_type: str = "fact"):
+    def add_memory(
+        self, 
+        content: str, 
+        source: str = "agent", 
+        mem_type: str = "fact",
+        importance: int = 3,
+        expires_at: str = None
+    ):
         """
         Add a new memory to DB and Vector Store.
         
@@ -58,9 +65,17 @@ class OrganicMemory:
             content: Memory text
             source: 'user' or 'agent'
             mem_type: Type classification ('fact', 'preference', 'brand_rule', 'decision')
+            importance: Rating 1-5 (default 3)
+            expires_at: ISO timestamp for expiration (optional)
         """
         # 1. Add to SQLite (Source of Truth)
-        self.store.add_organic_memory(content, source=source, mem_type=mem_type)
+        self.store.add_organic_memory(
+            content, 
+            source=source, 
+            mem_type=mem_type, 
+            importance=importance, 
+            expires_at=expires_at
+        )
         
         # 2. Add to Vector Store
         self.vs.add_texts([content])
