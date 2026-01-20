@@ -1,0 +1,212 @@
+"""
+Tool Policy
+Intent-based tool routing and validation.
+"""
+from typing import List, Dict, Set, Optional
+from enum import Enum
+from app.logger import get_logger
+
+logger = get_logger()
+
+TOOL_POLICY: Dict[str, List[str]] = {
+    "IMAGE_GENERATION": [
+        "nano_banana_generate",
+        "generate_image"
+    ],
+    "UTILITY_FILE_OP": [
+        "image_convert",
+        "image_resize", 
+        "image_compress",
+        "image_thumbnail",
+        "pdf_extract_text",
+        "pdf_count_pages",
+        "pdf_split"
+    ],
+    "CONTENT_GENERATION": [
+        "search_web",
+        "calc",
+        "save_memory",
+        "forget_memory"
+    ],
+    "RESEARCH": [
+        "search_web"
+    ],
+    "CHAT": [
+        "calc",
+        "save_memory",
+        "forget_memory"
+    ]
+}
+
+# Keyword → tool/intent aliases (normalize variations)
+ALIASES: Dict[str, str] = {
+    # Image format aliases → image_convert
+    "png": "image_convert",
+    "jpg": "image_convert",
+    "jpeg": "image_convert",
+    "webp": "image_convert",
+    "gif": "image_convert",
+    "to png": "image_convert",
+    "to jpg": "image_convert",
+    "to webp": "image_convert",
+    # Image operation aliases
+    "pic": "image",
+    "photo": "image",
+    "picture": "image",
+    "resize": "image_resize",
+    "shrink": "image_resize",
+    "scale": "image_resize",
+    "compress": "image_compress",
+    "smaller": "image_compress",
+    "thumb": "image_thumbnail",
+    # PDF aliases → pdf_extract_text
+    "extract text": "pdf_extract_text",
+    "text from pdf": "pdf_extract_text",
+    "pdf text": "pdf_extract_text",
+    "read pdf": "pdf_extract_text",
+    "get text": "pdf_extract_text",
+    "ocr": "pdf_extract_text",
+    # PDF operations
+    "pages": "pdf_count_pages",
+    "split": "pdf_split",
+}
+
+# Filler words to strip
+FILLER_WORDS = {"pls", "please", "hey", "can you", "could you", "i want to", "i need to", "help me"}
+
+def normalize_input(text: str) -> str:
+    """
+    Normalize user input for routing.
+    - lowercase
+    - trim whitespace
+    - remove filler words
+    - collapse synonyms
+    """
+    text = text.lower().strip()
+    
+    # Remove filler words
+    for filler in FILLER_WORDS:
+        text = text.replace(filler, "")
+    
+    # Collapse multiple spaces
+    text = " ".join(text.split())
+    
+    return text
+
+def resolve_alias(text: str) -> Optional[str]:
+    """Check if text matches any alias and return the tool name."""
+    text_lower = text.lower()
+    for alias, tool in ALIASES.items():
+        if alias in text_lower:
+            return tool
+    return None
+
+# Keywords for detecting utility file operations
+UTILITY_KEYWORDS: Set[str] = {
+    # Image operations
+    "convert", "resize", "crop", "compress", "thumbnail",
+    "webp", "jpg", "png", "jpeg", "gif",
+    "strip exif", "exif", "metadata",
+    # PDF operations
+    "extract text", "pdf text", "read pdf", "get text from pdf",
+    "split pdf", "merge pdf", "pdf pages", "count pages",
+    # General file ops
+    "file size", "hash", "checksum"
+}
+
+
+def detect_utility_intent(text: str) -> bool:
+    """Check if the query is about file utility operations."""
+    text_lower = text.lower()
+    return any(kw in text_lower for kw in UTILITY_KEYWORDS)
+
+
+def get_allowed_tools(intent: str) -> List[str]:
+    """Get list of allowed tool names for an intent."""
+    return TOOL_POLICY.get(intent, [])
+
+
+def validate_tool_for_intent(tool_name: str, intent: str) -> bool:
+    """Check if a tool is allowed for the given intent."""
+    allowed = get_allowed_tools(intent)
+    if not allowed:
+        # If no policy defined, allow (permissive)
+        return True
+    return tool_name in allowed
+
+
+def select_best_intent(text: str, current_intent: Optional[str] = None) -> str:
+    """
+    Determine the best intent for the given text.
+    Uses keyword matching as first pass.
+    """
+    text_lower = text.lower()
+    
+    # Check for utility operations first
+    if detect_utility_intent(text):
+        return "UTILITY_FILE_OP"
+    
+    # Check for image generation (from scope.py)
+    from app.scope import detect_image_intent
+    if detect_image_intent(text):
+        return "IMAGE_GENERATION"
+    
+    # Check for research indicators
+    research_keywords = {"research", "find out", "look up", "search for", "what is", "who is"}
+    if any(kw in text_lower for kw in research_keywords):
+        return "RESEARCH"
+    
+    # Default to content generation for social media context
+    return "CONTENT_GENERATION"
+
+
+class ToolRouter:
+    """
+    Routes user requests to appropriate tool subsets.
+    Implements 2-step routing: classify intent → narrow tool set.
+    """
+    
+    def __init__(self, max_tools_per_call: int = 3, max_retries: int = 1):
+        self.max_tools_per_call = max_tools_per_call
+        self.max_retries = max_retries
+        self.call_count = 0
+    
+    def route(self, text: str, current_intent: Optional[str] = None) -> Dict:
+        """
+        Route text to intent and allowed tools.
+        
+        Returns:
+            Dict with 'intent' and 'allowed_tools'
+        """
+        intent = select_best_intent(text, current_intent)
+        allowed_tools = get_allowed_tools(intent)
+        
+        logger.info(f"ToolRouter: Intent={intent}, Allowed tools={allowed_tools}")
+        
+        return {
+            "intent": intent,
+            "allowed_tools": allowed_tools,
+            "is_utility": intent == "UTILITY_FILE_OP"
+        }
+    
+    def validate_call(self, tool_name: str, intent: str) -> bool:
+        """
+        Validate a tool call and track count.
+        
+        Returns:
+            True if call is allowed, False otherwise.
+        """
+        if self.call_count >= self.max_tools_per_call:
+            logger.warning(f"Max tool calls ({self.max_tools_per_call}) reached for this turn")
+            return False
+        
+        if not validate_tool_for_intent(tool_name, intent):
+            logger.warning(f"Tool {tool_name} not allowed for intent {intent}")
+            return False
+        
+        self.call_count += 1
+        return True
+    
+    def reset(self):
+        """Reset call count for new turn."""
+        self.call_count = 0

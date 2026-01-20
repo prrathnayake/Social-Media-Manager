@@ -123,7 +123,12 @@ class CLIAgent:
             "/knowledge": self.cmd_knowledge,
             "/trace": self.cmd_trace,
             "/clear": self.cmd_clear,
-            "/usage": self.cmd_usage
+            "/usage": self.cmd_usage,
+            # Utility tools
+            "/convert": self.cmd_convert,
+            "/resize": self.cmd_resize,
+            "/thumbnail": self.cmd_thumbnail,
+            "/pdf_text": self.cmd_pdf_text
         }
         
         handler = handlers.get(cmd)
@@ -185,6 +190,12 @@ class CLIAgent:
             ("/forget <id>", "Remove memory"),
             ("/trace on|off", "Toggle logs"),
             ("/clear", "Clear screen"),
+            ("/usage", "Show usage limits"),
+            # Utility tools
+            ("/convert <path> --to png", "Convert image format"),
+            ("/resize <path> --max 2048", "Resize image"),
+            ("/thumbnail <path>", "Create thumbnail"),
+            ("/pdf_text <path> --pages 1-3", "Extract text from PDF"),
             ("/exit", "Exit")
         ]
         for cmd, desc in cmds:
@@ -370,13 +381,42 @@ class CLIAgent:
                 console.print("[red]Not found.[/red]")
 
     def cmd_knowledge(self, _):
+        """Show available knowledge sources."""
+        from rich.table import Table
+        
+        # 1. Global Knowledge Files
         console.print("\n[bold]Global Knowledge Files:[/bold]")
         if os.path.exists(settings.knowledge_dir):
             files = [f for f in os.listdir(settings.knowledge_dir) 
                     if f.lower().endswith((".pdf", ".txt", ".md"))]
-            for f in files: console.print(f" - {f}")
+            if files:
+                for f in files: 
+                    size = os.path.getsize(os.path.join(settings.knowledge_dir, f))
+                    console.print(f"  - {f} ({size // 1024}KB)")
+            else:
+                console.print("  (No files)")
         else:
-            console.print("  (Empty)")
+            console.print("  (Directory not found)")
+        
+        # 2. Project Knowledge (RAG Index)
+        if self.ctx.project_dir:
+            console.print(f"\n[bold]Project Knowledge ({self.ctx.project}):[/bold]")
+            
+            # Check if index exists
+            rag_index_dir = os.path.join(self.ctx.project_dir, "rag_index")
+            if os.path.exists(rag_index_dir):
+                try:
+                    # Count files in the index directory
+                    index_files = os.listdir(rag_index_dir)
+                    console.print(f"  - Index files: {len(index_files)}")
+                    console.print(f"  - Index path: {rag_index_dir}")
+                except Exception as e:
+                    console.print(f"  - Index exists but couldn't read: {e}")
+            else:
+                console.print("  (No RAG index - use /ingest or /ingest_file to add)")
+        else:
+            console.print("\n[yellow]Select a project to see project knowledge.[/yellow]")
+
 
     def cmd_trace(self, arg: str):
         global _trace_enabled
@@ -406,6 +446,116 @@ class CLIAgent:
             table.add_row(k, str(v['used']), str(v['limit']), f"[{style}]{v['remaining']}[/{style}]")
             
         console.print(table)
+
+    # --- Utility Tool Commands ---
+
+    def cmd_convert(self, args: str):
+        """Convert image format. Usage: /convert <path> --to png"""
+        if not self._require_project(): return
+        
+        parts = args.split("--to")
+        if len(parts) != 2:
+            console.print("[yellow]Usage: /convert <path> --to <format>[/yellow]")
+            console.print("[dim]Formats: png, jpg, webp, gif[/dim]")
+            return
+        
+        path = parts[0].strip().strip('"\'')
+        fmt = parts[1].strip()
+
+        
+        from app.tools.image_utils import convert_format
+        
+        try:
+            result = convert_format(path, fmt, self.ctx.project_dir)
+            if "error" in result:
+                console.print(f"[red]{result['error']}[/red]")
+            else:
+                console.print(f"[green]Converted![/green]")
+                console.print(f"  Output: {result['output_path']}")
+                console.print(f"  Size: {result['bytes_before']} → {result['bytes_after']} bytes")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+    def cmd_resize(self, args: str):
+        """Resize image. Usage: /resize <path> --max 2048"""
+        if not self._require_project(): return
+        
+        parts = args.split("--max")
+        if len(parts) != 2:
+            console.print("[yellow]Usage: /resize <path> --max <dimension>[/yellow]")
+            return
+        
+        path = parts[0].strip().strip('"\'')
+        try:
+            max_dim = int(parts[1].strip())
+        except ValueError:
+            console.print("[red]Max dimension must be a number[/red]")
+            return
+        
+        from app.tools.image_utils import resize_image
+        
+        try:
+            result = resize_image(path, self.ctx.project_dir, max_dimension=max_dim)
+            if "error" in result:
+                console.print(f"[red]{result['error']}[/red]")
+            else:
+                console.print(f"[green]Resized![/green]")
+                console.print(f"  Output: {result['output_path']}")
+                console.print(f"  Size: {result['original_size']} → {result['new_size']}")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+    def cmd_thumbnail(self, args: str):
+        """Create thumbnail. Usage: /thumbnail <path>"""
+        if not self._require_project(): return
+        
+        path = args.strip().strip('"\'')
+        if not path:
+            console.print("[yellow]Usage: /thumbnail <path>[/yellow]")
+            return
+        
+        from app.tools.image_utils import create_thumbnail
+        
+        try:
+            result = create_thumbnail(path, self.ctx.project_dir)
+            if "error" in result:
+                console.print(f"[red]{result['error']}[/red]")
+            else:
+                console.print(f"[green]Thumbnail created![/green]")
+                console.print(f"  Output: {result['output_path']}")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+    def cmd_pdf_text(self, args: str):
+        """Extract text from PDF. Usage: /pdf_text <path> [--pages 1-3]"""
+        if not self._require_project(): return
+        
+        pages = None
+        if "--pages" in args:
+            parts = args.split("--pages")
+            path = parts[0].strip().strip('"\'')
+            pages = parts[1].strip() if len(parts) > 1 else None
+        else:
+            path = args.strip().strip('"\'')
+
+        
+        if not path:
+            console.print("[yellow]Usage: /pdf_text <path> [--pages 1-3][/yellow]")
+            return
+        
+        from app.tools.pdf_utils import extract_text
+        
+        try:
+            result = extract_text(path, self.ctx.project_dir, pages=pages)
+            if "error" in result:
+                console.print(f"[red]{result['error']}[/red]")
+            else:
+                console.print(f"[green]Text extracted![/green]")
+                console.print(f"  Output: {result['text_path']}")
+                console.print(f"  Pages: {result['page_count']} / {result['total_pages']}")
+                console.print(f"  Characters: {result['chars_extracted']}")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
 
     # --- Query Handling ---
 

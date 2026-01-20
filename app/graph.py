@@ -67,6 +67,11 @@ class State(TypedDict):
     
     # Phase 7: Scope Guard
     scope_data: dict
+    
+    # Phase 8: Intent Latching (prevents re-classification after confirmation)
+    intent_confirmed: bool
+    confirmed_intent: str  # e.g. "IMAGE_GENERATION"
+    target_platform: str   # e.g. "instagram"
 
 
 def build_graph(
@@ -134,10 +139,130 @@ def build_graph(
 
     # --- NODES ---
 
+    # Hardcoded keyword → intent rules (deterministic routing)
+    INTENT_KEYWORDS = {
+        "IMAGE_PROMPT_HELP": {"prompt", "nano banana", "image prompt", "how to write", "prompt for"},
+        "IMAGE_GENERATION": {"generate image", "create image", "make image", "photo of", "picture of"},
+        "SOCIAL_POST_CREATE": {"post", "caption", "model post", "write post", "create post"},
+        "UTILITY_FILE_OP": {"convert", "resize", "thumbnail", "pdf text", "extract text"}
+    }
+    
+    def detect_intent_from_keywords(text: str) -> str | None:
+        """Detect intent from hardcoded keyword rules."""
+        text_lower = text.lower()
+        for intent, keywords in INTENT_KEYWORDS.items():
+            if any(kw in text_lower for kw in keywords):
+                return intent
+        return None
+
+    # Short response detection (confirmation keywords)
+    CONFIRMATION_TOKENS = {
+        "yes", "yep", "yeah", "sure", "ok", "okay", "go", "do it",
+        "instagram", "tiktok", "linkedin", "twitter", "facebook", "youtube",
+        "post", "ad", "story", "reel", "profile", "banner", "thumbnail",
+        "use my prompt", "use it", "generate", "create it"
+    }
+    
+    # "You decide" escape hatch - skip further clarification
+    NO_CLARIFY_TOKENS = {
+        "you decide", "your choice", "whatever", "anything", 
+        "any platform", "you choose", "doesn't matter", "up to you"
+    }
+    
+    def is_confirmation(text: str) -> bool:
+        """Check if user message is a short confirmation answer."""
+        text_lower = text.lower().strip()
+        return len(text_lower) < 30 and any(tok in text_lower for tok in CONFIRMATION_TOKENS)
+    
+    def is_no_clarify(text: str) -> bool:
+        """Check if user wants to skip clarification (you decide)."""
+        text_lower = text.lower().strip()
+        return any(tok in text_lower for tok in NO_CLARIFY_TOKENS)
+    
+    def extract_platform(text: str) -> str | None:
+        """Extract platform name from text."""
+        platforms = {"instagram", "tiktok", "linkedin", "twitter", "facebook", "youtube"}
+        text_lower = text.lower()
+        for p in platforms:
+            if p in text_lower:
+                return p
+        return None
+
     def scope_node(state: State) -> State:
+        # Intent Latch: Skip re-classification if intent already confirmed
+        if state.get("intent_confirmed", False):
+            logger.info("Intent already confirmed, skipping scope guard")
+            return state
+        
+        user_input = state["user_input"]
+        prev_scope = state.get("scope_data", {})
+        prev_intent = prev_scope.get("intent")
+        
+        # 1. "You decide" escape hatch - auto-confirm with defaults
+        if prev_intent and is_no_clarify(user_input):
+            logger.info(f"No-clarify detected, auto-confirming intent={prev_intent}")
+            state["intent_confirmed"] = True
+            state["confirmed_intent"] = prev_intent
+            state["target_platform"] = state.get("target_platform") or "instagram"  # Default platform
+            state["scope_data"] = {
+                "scope": "SOCIAL_MEDIA_RELATED",
+                "intent": prev_intent,
+                "reasoning": "User said 'you decide' - proceeding with defaults."
+            }
+            return state
+        
+        # 2. Check if this is a confirmation response to a previous question
+        if prev_intent in ["IMAGE_GENERATION", "IMAGE_PROMPT_HELP"] and is_confirmation(user_input):
+            platform = extract_platform(user_input)
+            logger.info(f"Confirmation detected for {prev_intent}, platform: {platform}")
+            
+            state["intent_confirmed"] = True
+            state["confirmed_intent"] = prev_intent
+            if platform:
+                state["target_platform"] = platform
+            
+            state["scope_data"] = {
+                "scope": "SOCIAL_MEDIA_RELATED",
+                "intent": prev_intent,
+                "reasoning": "User confirmed intent."
+            }
+            return state
+        
+        # 3. Deterministic keyword-based intent detection (skip LLM call)
+        detected_intent = detect_intent_from_keywords(user_input)
+        if detected_intent:
+            logger.info(f"Detected intent from keywords: {detected_intent}")
+            platform = extract_platform(user_input)
+            
+            state["scope_data"] = {
+                "scope": "SOCIAL_MEDIA_RELATED",
+                "intent": detected_intent,
+                "reasoning": f"Matched keyword pattern for {detected_intent}."
+            }
+            
+            # Auto-confirm if platform is also specified
+            if platform:
+                state["intent_confirmed"] = True
+                state["confirmed_intent"] = detected_intent
+                state["target_platform"] = platform
+            
+            return state
+        
+        # 4. Fall back to LLM classification
         emit("respond", "Checking task scope...")
         result = guardian.classify(state["user_input"])
         state["scope_data"] = result
+        
+        # If this is an image intent with platform, auto-confirm
+        if result.get("intent") == "IMAGE_GENERATION":
+            platform = extract_platform(user_input)
+            if platform and result.get("scope") in ["SOCIAL_MEDIA_RELATED", "AMBIGUOUS"]:
+                state["intent_confirmed"] = True
+                state["confirmed_intent"] = "IMAGE_GENERATION"
+                state["target_platform"] = platform
+                result["scope"] = "SOCIAL_MEDIA_RELATED"  # Upgrade
+                logger.info(f"Auto-confirmed IMAGE_GENERATION for {platform}")
+        
         return state
 
     def guard_rail_node(state: State) -> State:
@@ -160,8 +285,14 @@ def build_graph(
         return {"messages": [AIMessage(content=msg)], "answer": msg}
 
     def greeting_router(state: State):
-        """Skip heavy research for greetings or short queries."""
+        """Skip heavy research for greetings, short queries, or confirmed image intents."""
         txt = state["user_input"].lower().strip()
+        
+        # Skip research for confirmed image generation (direct to tool execution)
+        if state.get("intent_confirmed") and state.get("confirmed_intent") == "IMAGE_GENERATION":
+            logger.info("Skipping research gates for confirmed IMAGE_GENERATION")
+            return "build_prompt"
+        
         if len(txt) < 8 or txt in ["hi", "hello", "hey", "test"]:
              return "build_prompt"
         return "research_gate"

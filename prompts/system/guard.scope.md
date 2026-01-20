@@ -9,10 +9,15 @@ Your job is to strictly classify the user's request into one of three scopes:
 ## Allowed Tasks (SOCIAL_MEDIA_RELATED)
 - Social media content planning, strategy, or calendar creation.
 - Writing posts (LinkedIn, Twitter/X, Instagram, etc.).
+- **Image generation for social media** (posts, ads, stories, reels, profile pictures).
 - Image/video briefs for social content.
 - Trend analysis for content creation.
 - Brand voice, style guides, or audience analysis.
 - Summarizing *social media* related data.
+
+## Treat as AMBIGUOUS (not blocked)
+- Bare image generation requests without explicit platform (ask for platform/purpose).
+- Requests mentioning "image", "photo", "model", "portrait", "visual" without context.
 
 ## NOT Allowed (OUT_OF_SCOPE)
 - General research topics unrelated to content creation (e.g., "Explain Quantum Physics", "History of Rome").

@@ -15,6 +15,10 @@ class UnitType(Enum):
     RESEARCH_RUN = "research_run"
     IMAGE_JOB = "image_job"
     UTILITY_CALL = "utility_call"
+    # File operation types
+    FILE_OP = "file_op"
+    PDF_EXTRACT = "pdf_extract"
+    IMAGE_CONVERT = "image_convert"
 
 class UserTier(Enum):
     FREE = "free"
