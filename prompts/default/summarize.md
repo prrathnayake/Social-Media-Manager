@@ -9,3 +9,6 @@ Given the conversation history below, create a concise summary that captures:
 4. Action items or next steps
 
 Keep the summary under 500 words. Use bullet points for clarity.
+
+## Conversation
+{{conversation_text}}

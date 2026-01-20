@@ -17,4 +17,8 @@ NEVER copy the content verbatim. Extract the STRUCTURE.
     "carousel_blueprints": ["string (step-by-step flow)"],
     "design_cues": ["string"],
     "cta_patterns": ["string"]
+    "cta_patterns": ["string"]
 }
+
+## Input
+Inspiration Samples: {{content_samples}}

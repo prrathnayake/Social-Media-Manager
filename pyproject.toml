@@ -18,7 +18,9 @@ dependencies = [
   "langgraph>=0.2.28",
 
   "faiss-cpu>=1.8.0.post1",
-  "cryptography>=42.0.0"
+  "cryptography>=42.0.0",
+  "requests",
+  "pypdf"
 ]
 
 [tool.setuptools.packages.find]

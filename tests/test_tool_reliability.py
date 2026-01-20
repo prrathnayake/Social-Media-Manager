@@ -15,7 +15,7 @@ class TestToolReliability(unittest.TestCase):
         self.media_proc = MediaProcessor()
         
         # Patch settings to ensure API key exists
-        self.settings_patcher = patch('tools.nano_banana.settings')
+        self.settings_patcher = patch('app.tools.nano_banana.settings')
         self.mock_settings = self.settings_patcher.start()
         self.mock_settings.kie_api_key = "test-api-key"
         self.mock_settings.tavily_api_key = "test-tavily-key"
@@ -24,14 +24,21 @@ class TestToolReliability(unittest.TestCase):
         self.mock_settings.data_dir = "tmp/data"
         self.mock_settings.assets_dir = "tmp/assets"
 
+        # Patch UsageGuard to prevent DB errors
+        self.usage_patcher = patch('app.tools.nano_banana.UsageGuard')
+        self.mock_usage_cls = self.usage_patcher.start()
+        self.mock_usage_instance = self.mock_usage_cls.return_value
+        self.mock_usage_instance.check_limit.return_value = True
+
     def tearDown(self):
+        self.usage_patcher.stop()
         self.settings_patcher.stop()
     
     def test_job_creation(self):
         """Test that image generation creates a job successfully"""
         prompt = "A beautiful sunset over mountains"
         
-        with patch('tools.nano_banana.requests.post') as mock_post:
+        with patch('app.tools.nano_banana.requests.post') as mock_post:
             # Mock successful job creation response
             mock_response = MagicMock()
             mock_response.status_code = 200
@@ -47,7 +54,7 @@ class TestToolReliability(unittest.TestCase):
     
     def test_polling_behavior(self):
         """Test that the agent polls for job completion"""
-        with patch('tools.nano_banana.requests.post') as mock_post:
+        with patch('app.tools.nano_banana.requests.post') as mock_post:
             # Mock polling responses: pending -> processing -> completed
             pending_response = MagicMock()
             pending_response.status_code = 200
@@ -81,8 +88,8 @@ class TestToolReliability(unittest.TestCase):
     
     def test_timeout_handling(self):
         """Test graceful handling of job timeout"""
-        with patch('tools.nano_banana.requests.post') as mock_post, \
-             patch('tools.nano_banana.time.sleep'):
+        with patch('app.tools.nano_banana.requests.post') as mock_post, \
+             patch('app.tools.nano_banana.time.sleep'):
             
             # Mock infinite pending status (timeout scenario)
             pending_response = MagicMock()
@@ -108,7 +115,7 @@ class TestToolReliability(unittest.TestCase):
     
     def test_graceful_failure_messaging(self):
         """Test that API failures are handled gracefully with clear messages"""
-        with patch('tools.nano_banana.requests.post') as mock_post:
+        with patch('app.tools.nano_banana.requests.post') as mock_post:
             # Mock API error response
             mock_response = MagicMock()
             mock_response.status_code = 500
@@ -128,7 +135,7 @@ class TestToolReliability(unittest.TestCase):
     
     def test_network_error_handling(self):
         """Test handling of network connectivity issues"""
-        with patch('tools.nano_banana.requests.post') as mock_post:
+        with patch('app.tools.nano_banana.requests.post') as mock_post:
             # Mock network error
             import requests
             mock_post.side_effect = requests.exceptions.ConnectionError("Network unreachable")
@@ -144,7 +151,7 @@ class TestToolReliability(unittest.TestCase):
     
     def test_invalid_response_handling(self):
         """Test handling of malformed API responses"""
-        with patch('tools.nano_banana.requests.post') as mock_post:
+        with patch('app.tools.nano_banana.requests.post') as mock_post:
             # Mock invalid JSON response
             mock_response = MagicMock()
             mock_response.status_code = 200
@@ -162,9 +169,9 @@ class TestToolReliability(unittest.TestCase):
     
     def test_successful_image_generation_flow(self):
         """Test complete successful flow from creation to completion"""
-        with patch('tools.nano_banana.requests.post') as mock_post, \
-             patch('tools.nano_banana.requests.get') as mock_get, \
-             patch('tools.nano_banana.time.sleep'):
+        with patch('app.tools.nano_banana.requests.post') as mock_post, \
+             patch('app.tools.nano_banana.requests.get') as mock_get, \
+             patch('app.tools.nano_banana.time.sleep'):
             
             # 1. Mock job creation (POST)
             create_response = MagicMock()

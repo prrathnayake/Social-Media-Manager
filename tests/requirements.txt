@@ -1,3 +1,6 @@
+# Generated from pyproject.toml
+# Do not edit manually. Run scripts/sync_deps.py
+
 python-dotenv>=1.0.1
 pydantic>=2.7.0
 rich>=13.7.1
@@ -6,5 +9,6 @@ langchain-community>=0.2.11
 langchain-openai>=0.1.21
 langgraph>=0.2.28
 faiss-cpu>=1.8.0.post1
-requests>=2.31.0
-pypdf>=3.0.0
+cryptography>=42.0.0
+requests
+pypdf

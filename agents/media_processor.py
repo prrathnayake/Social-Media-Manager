@@ -3,7 +3,7 @@ Media Processing Agent
 Integrates Nano Banana Pro for image/video generation.
 """
 from typing import Dict, Any
-from tools.nano_banana import generate_image
+from app.tools.nano_banana import generate_image
 from app.logger import get_logger
 
 logger = get_logger()

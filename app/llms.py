@@ -17,12 +17,17 @@ class LLMs:
     chat: ChatOpenAI
     utility: ChatOpenAI
     
+from app.llm_monitor import LLMMonitorCallback  # Import monitor
+
 def build_llms(settings: Settings) -> LLMs:
     """
     Construct and return the configured LLM set.
     All ChatOpenAI instantiation should happen here.
     """
     logger.debug(f"Initializing LLMs. Chat: {settings.model} (t={settings.chat_temperature}), Utility: {settings.utility_model} (t={settings.utility_temperature})")
+    
+    # Initialize implementation callbacks
+    callbacks = [LLMMonitorCallback()]
     
     # Main Chat Model
     # Uses max_retries=2 for "retry once" behavior (1 initial + 2 retries = 3 total, close enough to user req)
@@ -31,7 +36,8 @@ def build_llms(settings: Settings) -> LLMs:
         api_key=settings.openai_api_key,
         model=settings.model,
         temperature=settings.chat_temperature,
-        max_retries=1
+        max_retries=1,
+        callbacks=callbacks
     )
     
     # Utility Model
@@ -40,7 +46,8 @@ def build_llms(settings: Settings) -> LLMs:
         api_key=settings.openai_api_key,
         model=settings.utility_model,
         temperature=settings.utility_temperature,
-        max_retries=1
+        max_retries=1,
+        callbacks=callbacks
     )
     
     return LLMs(chat=chat, utility=utility)

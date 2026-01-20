@@ -3,7 +3,7 @@ import json
 from typing import List, Dict, Any, Optional
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
-from app.prompts import load_prompt
+from app.prompt_compiler import builder
 from app.logger import get_logger
 
 logger = get_logger()
@@ -27,55 +27,79 @@ class BaseProcessor:
 
 class ResearchGate(BaseProcessor):
     def run(self, user_request: str, context: str = "") -> Dict[str, Any]:
-        prompt = load_prompt("pipeline/gates.research")
-        msg = f"User Request: {user_request}\nContext: {context}"
+        result = builder.build(
+            call_id="pipeline.research_gate",
+            variables={
+                "user_input": user_request,
+                "context": context
+            }
+        )
+        
+        # For utility models, we often just send the system prompt + user message
+        # But our specs now include "Input" sections in the prompt file itself?
+        # Let's check our spec strategy.
+        # Spec says: blocks=["pipeline/gates.research.md"]
+        # And that file has "## Input \n User Request: {{user_input}}"
+        # So the PromptBuilder returns a FULL string containing the input.
+        # Thus, we should send it as a SystemMessage (or single HumanMessage)?
+        # Usually utility prompts are best sent as SystemMessage.
         
         resp = self.llm.invoke([
-            SystemMessage(content=prompt),
-            HumanMessage(content=msg)
+            SystemMessage(content=result["final_prompt"])
         ])
         return self._parse_json(resp.content)
 
 class InspirationGate(BaseProcessor):
     def run(self, user_request: str, context: str = "") -> Dict[str, Any]:
-        prompt = load_prompt("pipeline/gates.inspiration")
-        msg = f"User Request: {user_request}\nContext: {context}"
-        
+        result = builder.build(
+            call_id="pipeline.inspiration_gate",
+            variables={
+                "user_input": user_request,
+                "context": context
+            }
+        )
         resp = self.llm.invoke([
-            SystemMessage(content=prompt),
-            HumanMessage(content=msg)
+            SystemMessage(content=result["final_prompt"])
         ])
         return self._parse_json(resp.content)
 
 class FactSynthesizer(BaseProcessor):
     def run(self, search_results: str) -> Dict[str, Any]:
-        prompt = load_prompt("pipeline/processors.synthesize")
+        result = builder.build(
+            call_id="pipeline.synthesize",
+            variables={
+                "facts": search_results
+            }
+        )
         resp = self.llm.invoke([
-            SystemMessage(content=prompt),
-            HumanMessage(content=f"Search Results:\n{search_results}")
+            SystemMessage(content=result["final_prompt"])
         ])
         return self._parse_json(resp.content)
 
 class PatternExtractor(BaseProcessor):
     def run(self, samples: str) -> Dict[str, Any]:
-        prompt = load_prompt("pipeline/processors.patterns")
+        result = builder.build(
+            call_id="pipeline.patterns",
+            variables={
+                "content_samples": samples
+            }
+        )
         resp = self.llm.invoke([
-            SystemMessage(content=prompt),
-            HumanMessage(content=f"Inspiration Samples:\n{samples}")
+            SystemMessage(content=result["final_prompt"])
         ])
         return self._parse_json(resp.content)
 
 class MemoryRater(BaseProcessor):
     def run(self, conversation_text: str, rag_context: str = "") -> List[Dict[str, Any]]:
-        prompt = load_prompt("pipeline/processors.rate")
-        
-        content = f"Conversation:\n{conversation_text}"
-        if rag_context:
-            content += f"\n\nRETRIEVED PROJECT KNOWLEDGE:\n{rag_context}"
-            
+        result = builder.build(
+            call_id="pipeline.rating",
+            variables={
+                "conversation": conversation_text,
+                "context": rag_context or "No project context."
+            }
+        )
         resp = self.llm.invoke([
-            SystemMessage(content=prompt),
-            HumanMessage(content=content)
+            SystemMessage(content=result["final_prompt"])
         ])
         data = self._parse_json(resp.content)
         return data.get("memories", [])

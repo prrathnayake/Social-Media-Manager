@@ -1,6 +1,6 @@
 
 import unittest
-from tools.core import calc
+from app.tools.core import calc
 
 class TestCalculator(unittest.TestCase):
     def test_basic_arithmetic(self):

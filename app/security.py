@@ -2,16 +2,25 @@
 Security Module
 Handles encryption and decryption of sensitive data using Fernet (AES).
 """
+import os
+from dataclasses import dataclass
 from cryptography.fernet import Fernet
 from app.config import settings
 from app.logger import get_logger
 
 logger = get_logger()
 
+@dataclass
+class SecurityConfig:
+    ALLOWED_EXTENSIONS = {'.txt', '.pdf', '.md', '.csv', '.json', '.png', '.jpg', '.jpeg', '.webp'}
+    MAX_FILE_SIZE_MB = 25
+
 class EncryptionManager:
     """
     Manages symmetric encryption for the application.
     """
+    _warning_logged = False
+
     def __init__(self):
         self.key = settings.encryption_key
         self.cipher = None
@@ -25,7 +34,9 @@ class EncryptionManager:
             except Exception as e:
                 logger.error(f"Invalid encryption key: {e}")
         else:
-            logger.warning("No ENCRYPTION_KEY found. Data will be stored in plain text.")
+            if not EncryptionManager._warning_logged:
+                logger.warning("No ENCRYPTION_KEY found. Data will be stored in plain text.")
+                EncryptionManager._warning_logged = True
 
     def encrypt(self, plain_text: str) -> str:
         """
@@ -62,5 +73,81 @@ class EncryptionManager:
             # Fallback to returning raw text (assuming it's plain)
             return cipher_text
 
+def safe_join(base: str, *paths: str) -> str:
+    """
+    Safely join paths ensuring the result is within the base directory.
+    Prevents directory traversal attacks (e.g. ../../etc/passwd).
+    """
+    # 1. Resolve base to absolute path
+    base_abs = os.path.abspath(base)
+    
+    # 2. Join and resolve the target path
+    target = os.path.join(base, *paths)
+    target_abs = os.path.abspath(target)
+    
+    # 3. Verify target starts with base
+    if not target_abs.startswith(base_abs):
+        raise ValueError(f"Security: Path traversal attempt detected. {target_abs} is outside {base_abs}")
+        
+    return target_abs
+
+def validate_file_type(filename: str) -> bool:
+    """
+    Check if file extension is allowed.
+    """
+    _, ext = os.path.splitext(filename.lower())
+    if ext not in SecurityConfig.ALLOWED_EXTENSIONS:
+        raise ValueError(f"Security: File extension {ext} not allowed. Whitelist: {SecurityConfig.ALLOWED_EXTENSIONS}")
+    return True
+
 # Global instance
 crypto = EncryptionManager()
+
+import json
+import datetime
+
+class SecurityLogger:
+    """
+    Dedicated logger for security-relevant events.
+    Writes to a separate audit log file.
+    """
+    def __init__(self, log_file: str = "logs/audit.jsonl"):
+        self.log_file = log_file
+        os.makedirs(os.path.dirname(log_file), exist_ok=True)
+
+    def log_event(self, event_type: str, user_id: str = "cli_user", details: dict = None):
+        """
+        Log a security event.
+        
+        Args:
+            event_type: e.g. "FILE_UPLOAD", "SCOPE_VIOLATION", "AUTH_FAIL"
+            user_id: Identifier of the user
+            details: dict of event specifics (will be scrubbed of secrets)
+        """
+        if details is None: details = {}
+        
+        entry = {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "event_type": event_type,
+            "user_id": user_id,
+            "details": self._scrub(details)
+        }
+        
+        try:
+            with open(self.log_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        except Exception as e:
+            logger.error(f"Failed to write audit log: {e}")
+
+    def _scrub(self, data: dict) -> dict:
+        """Remove sensitive keys from log payload."""
+        sensitive_keys = {"api_key", "password", "secret", "token", "key"}
+        clean = {}
+        for k, v in data.items():
+            if any(s in k.lower() for s in sensitive_keys):
+                clean[k] = "***REDACTED***"
+            else:
+                clean[k] = v
+        return clean
+
+audit_log = SecurityLogger()

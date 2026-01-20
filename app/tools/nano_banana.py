@@ -3,6 +3,8 @@ import requests
 import json
 from app.config import settings
 from app.logger import get_logger
+from app.usage import UsageGuard, UnitType, QuotaExceededError
+import os
 
 logger = get_logger()
 
@@ -46,15 +48,32 @@ def generate_image(prompt: str, aspect_ratio: str = "1:1") -> str:
     logger.info(f"[Nano Banana Pro] Sending request to {create_url}")
     logger.debug(f"[Nano Banana Pro] Payload: {json.dumps(payload, indent=2)}")
     
+    # --- USAGE GUARD ---
+    try:
+         # Use CWD as proxy for project dir if not available in settings
+         # Or assume single project mode until tool signature changes
+         guard = UsageGuard(os.getcwd())
+         guard.check_limit(UnitType.IMAGE_JOB)
+         # Record happens only on success
+    except QuotaExceededError as e:
+         return f"Error: Usage limit exceeded. {e}"
+    # -------------------
+    
     try:
         resp = requests.post(create_url, headers=headers, json=payload)
+        
+        # DEBUG: Log full response for troubleshooting
+        logger.debug(f"[Nano Banana Pro] Response Status: {resp.status_code}")
+        logger.debug(f"[Nano Banana Pro] Response Body: {resp.text}")
+        
         resp.raise_for_status()
         data = resp.json()
         
         if data.get("code") != 200:
+            msg = data.get('message') or data.get('msg') or "Unknown API Error"
             from app.events import emit
-            emit("error", f"Image generation failed: {data.get('message')}")
-            raise Exception(f"API Error: {data.get('message')}")
+            emit("error", f"Image generation failed: {msg}")
+            raise Exception(f"API Error: {msg}\nRaw: {resp.text[:200]}")
             
         task_id = data["data"]["taskId"]
         logger.info(f"[Nano Banana Pro] Task created: {task_id}")
@@ -65,17 +84,16 @@ def generate_image(prompt: str, aspect_ratio: str = "1:1") -> str:
         
         # Persist Job ID for recovery (simple JSONL append)
         try:
-           import os
-           from datetime import datetime
-           job_log = os.path.join(settings.data_dir, "nano_jobs.jsonl")
-           os.makedirs(settings.data_dir, exist_ok=True)
-           with open(job_log, "a", encoding="utf-8") as f:
-               f.write(json.dumps({
-                   "task_id": task_id,
-                   "prompt": prompt,
-                   "timestamp": datetime.now().isoformat(),
-                   "status": "created"
-               }) + "\n")
+            from datetime import datetime
+            job_log = os.path.join(settings.data_dir, "nano_jobs.jsonl")
+            os.makedirs(settings.data_dir, exist_ok=True)
+            with open(job_log, "a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "task_id": task_id,
+                    "prompt": prompt,
+                    "timestamp": datetime.now().isoformat(),
+                    "status": "created"
+                }) + "\n")
         except Exception as e:
             logger.warning(f"Failed to persist job ID: {e}")
         
@@ -123,7 +141,6 @@ def generate_image(prompt: str, aspect_ratio: str = "1:1") -> str:
                 
                 # 3. Download and Save Locally
                 try:
-                    import os
                     os.makedirs(settings.assets_dir, exist_ok=True)
                     
                     # Generate filename from task_id
@@ -139,6 +156,11 @@ def generate_image(prompt: str, aspect_ratio: str = "1:1") -> str:
                             f.write(chunk)
                             
                     logger.info(f"[Nano Banana Pro] Saved locally at {local_path}")
+                    
+                    # --- RECORD USAGE ---
+                    guard.record_usage(UnitType.IMAGE_JOB)
+                    # --------------------
+
                     return f"Image generated and saved to: {local_path} (Remote: {image_url})"
                     
                 except Exception as e:

@@ -14,3 +14,7 @@ Analyze the user request to determine if we need to search for viral/design insp
     "platform": "instagram" | "tiktok" | "linkedin" | "twitter",
     "region": "global" // or specific if mentioned
 }
+
+## Input
+User Request: {{user_input}}
+Context: {{context}}

@@ -44,9 +44,9 @@ class TestKnowledgePromotion(unittest.TestCase):
         # Verify Prompt Construction
         args, _ = self.mock_llm.invoke.call_args
         messages = args[0]
-        # Check human message contains RAG context
-        self.assertIn("RETRIEVED PROJECT KNOWLEDGE", messages[1].content)
-        self.assertIn(rag_context, messages[1].content)
+        # Check system message (index 0) contains RAG context
+        self.assertIn("RETRIEVED PROJECT KNOWLEDGE", messages[0].content)
+        self.assertIn(rag_context, messages[0].content)
 
     def test_rater_ignores_empty_rag(self):
         """Verify prompt doesn't include RAG section if empty"""
@@ -58,7 +58,8 @@ class TestKnowledgePromotion(unittest.TestCase):
         
         args, _ = self.mock_llm.invoke.call_args
         messages = args[0]
-        self.assertNotIn("RETRIEVED PROJECT KNOWLEDGE", messages[1].content)
+        # Verify fallback text is present instead of checking for absence of instruction terms
+        self.assertIn("No project context", messages[0].content)
 
 if __name__ == '__main__':
     unittest.main()

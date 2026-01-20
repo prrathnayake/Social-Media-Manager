@@ -60,14 +60,24 @@ class OrganicMemory:
     ):
         """
         Add a new memory to DB and Vector Store.
-        
-        Args:
-            content: Memory text
-            source: 'user' or 'agent'
-            mem_type: Type classification ('fact', 'preference', 'brand_rule', 'decision')
-            importance: Rating 1-5 (default 3)
-            expires_at: ISO timestamp for expiration (optional)
+        Filters out known system artifacts/onboarding text.
         """
+        # Blocklist for system/assistant identity text
+        FORBIDDEN_PHRASES = [
+            "The Assistant is a Social Media Agent",
+            "The Assistant works with",
+            "Approach is Observe",
+            "What I need to start",
+            "I can draft social content",
+            "I am your",
+            "The Assistant needs to know"
+        ]
+        
+        for phrase in FORBIDDEN_PHRASES:
+            if phrase.lower() in content.lower():
+                logger.debug(f"Blocked system memory: {content[:50]}...")
+                return
+
         # 1. Add to SQLite (Source of Truth)
         self.store.add_organic_memory(
             content, 

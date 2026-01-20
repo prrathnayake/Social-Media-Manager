@@ -1,0 +1,242 @@
+from __future__ import annotations
+import os
+import re
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Any
+from app.logger import get_logger
+
+logger = get_logger()
+
+@dataclass
+class PromptSpec:
+    """
+    Recipe for building a specific prompt.
+    Defines which blocks to include, in what order, and validation rules.
+    """
+    call_id: str
+    blocks: List[str]  # List of filenames relative to prompts/ dir
+    
+    # Variable Contract
+    required_vars: List[str] = field(default_factory=list)
+    optional_vars: List[str] = field(default_factory=list)
+    defaults: Dict[str, str] = field(default_factory=dict)
+    
+    # Context/Memory Configuration
+    memory_policy: str = "strict" # "off", "minimal", "strict"
+    memory_domains: List[str] = field(default_factory=list) # e.g. ["social_trends", "posting_style"]
+    
+    model_role: str = "main"  # "main" or "utility"
+    description: str = ""
+
+class PromptRegistry:
+    """
+    Registry of all available prompt specifications.
+    Maps call_id -> PromptSpec.
+    """
+    def __init__(self):
+        self._specs: Dict[str, PromptSpec] = {}
+        self._register_defaults()
+
+    def register(self, spec: PromptSpec):
+        self._specs[spec.call_id] = spec
+
+    def get(self, call_id: str) -> PromptSpec:
+        if call_id not in self._specs:
+            raise KeyError(f"Unknown prompt call_id: {call_id}")
+        return self._specs[call_id]
+
+    def _register_defaults(self):
+        """
+        Register default specs for the agent.
+        """
+        # --- SCOPE GUARD ---
+        self.register(PromptSpec(
+            call_id="guard.scope",
+            blocks=["system/guard.scope.md"],
+            required_vars=["user_input"],
+            memory_policy="off",
+            model_role="utility"
+        ))
+
+        # --- CREATIVE GENERATION ---
+        self.register(PromptSpec(
+            call_id="hooks.generate",
+            blocks=[
+                "shared/system_base.md",
+                "shared/memory_user.md", 
+                "shared/global_constraints.md",
+                "components/hook.md", 
+                "shared/output_format.md",
+                "shared/quality_bar.md"
+            ],
+            required_vars=["topic", "audience", "goal"],
+            model_role="main"
+        ))
+
+        # --- PIPELINE GATES & PROCESSORS (Utility) ---
+        self.register(PromptSpec(
+            call_id="pipeline.research_gate",
+            blocks=["default/pipeline/gates.research.md"],
+            required_vars=["user_input", "context"],
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
+            call_id="pipeline.inspiration_gate",
+            blocks=["default/pipeline/gates.inspiration.md"],
+            required_vars=["user_input", "context"],
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
+            call_id="pipeline.synthesize",
+            blocks=["default/pipeline/processors.synthesize.md"],
+            required_vars=["facts"],
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
+            call_id="pipeline.patterns",
+            blocks=["default/pipeline/processors.patterns.md"],
+            required_vars=["content_samples"],
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
+            call_id="pipeline.rating",
+            blocks=["default/pipeline/processors.rate.md"],
+            required_vars=["conversation", "context"],
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
+            call_id="memory.summarize",
+            blocks=["default/summarize.md"],
+            required_vars=["conversation_text"],
+            model_role="utility"
+        ))
+
+        # --- MAIN AGENT SYSTEM PROMPT ---
+        self.register(PromptSpec(
+            call_id="agent.system",
+            blocks=[
+                "default/main.role.md",
+                "shared/memory_user.md",
+                "default/main.environment.md",
+                "default/main.communication.md",
+                "default/main.solving.md",
+                "default/tools.md",
+                "default/states.{prompt_state_lower}.md" 
+            ],
+            # required_vars list is optional for validation, but good practice
+            required_vars=[
+               "summary", "retrieved_docs", "retrieved_memories", "pinned_memories",
+               "image_brief", "verified_notes", "design_patterns", "prompt_state_lower",
+               "recent_messages", "user_input", "active_project"
+            ],
+            model_role="main"
+        ))
+
+class PromptBuilder:
+    """
+    Compiles prompts based on PromptSpec.
+    """
+    def __init__(self, prompts_dir: Optional[str] = None):
+        if prompts_dir:
+            self.prompts_dir = prompts_dir
+        else:
+            self.prompts_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts")
+        
+        self.registry = PromptRegistry()
+
+    def _load_block(self, path_template: str, variables: Dict[str, Any]) -> str:
+        """
+        Load a prompt block file. Supports variable interpolation in filenames.
+        """
+        try:
+            clean_path = path_template.format(**variables)
+        except KeyError as e:
+            raise ValueError(f"Missing variable for filename '{path_template}': {e}")
+
+        full_path = os.path.join(self.prompts_dir, clean_path)
+        
+        if not os.path.exists(full_path):
+             raise FileNotFoundError(f"Prompt block not found: {full_path}")
+             
+        with open(full_path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+
+    def build(self, call_id: str, variables: Dict[str, Any] = None) -> Dict[str, Any]:
+        """
+        Builds the prompt string and metadata.
+        """
+        if variables is None:
+            variables = {}
+
+        spec = self.registry.get(call_id)
+        logger.info(f"Building prompt for {call_id} (Role: {spec.model_role})")
+
+        # 0. Apply Defaults
+        final_vars = spec.defaults.copy()
+        final_vars.update(variables)
+
+        # 1. Validate required variables
+        missing = [v for v in spec.required_vars if v not in final_vars]
+        if missing:
+            raise ValueError(f"Missing required variables for {call_id}: {missing}")
+
+        # 2. Load and Assemble Blocks
+        parts = []
+        files_used = []
+        
+        for block_path in spec.blocks:
+            try:
+                content = self._load_block(block_path, final_vars)
+                parts.append(content)
+                files_used.append(block_path)
+            except FileNotFoundError as e:
+                logger.error(f"Failed to load block {block_path}: {e}")
+                raise e
+
+        raw_prompt = "\n\n".join(parts)
+
+        # 3. Render Variables
+        final_prompt = self._render(raw_prompt, final_vars)
+
+        # 4. Construct Result
+        import hashlib
+        prompt_hash = hashlib.md5(final_prompt.encode("utf-8")).hexdigest()
+
+        return {
+            "final_prompt": final_prompt,
+            "model_role": spec.model_role,
+            "meta": {
+                "call_id": call_id,
+                "files_used": files_used,
+                "variables_used": list(final_vars.keys()),
+                "prompt_hash": prompt_hash,
+                "memory_policy": spec.memory_policy,
+                "memory_domains": spec.memory_domains
+            }
+        }
+
+    def _render(self, template: str, variables: Dict[str, Any]) -> str:
+        """
+        Replace {{placeholders}} with variable values.
+        Strict validation: fails if placeholders remain.
+        """
+        result = template
+        for k, v in variables.items():
+            pattern = f"{{{{{k}}}}}"
+            if pattern in result:
+                result = result.replace(pattern, str(v))
+
+        leftovers = re.findall(r"\{\{([a-zA-Z0-9_]+)\}\}", result)
+        if leftovers:
+            unique_leftovers = list(set(leftovers))
+            raise ValueError(f"Unresolved placeholders in prompt: {unique_leftovers}")
+
+        return result
+
+# Singleton instance
+builder = PromptBuilder()

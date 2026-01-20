@@ -21,4 +21,8 @@ List of raw search results (snippets, titles, sources).
             "confidence": "high" | "medium" | "low"
         }
     ]
+    ]
 }
+
+## Input
+Search Results: {{facts}}

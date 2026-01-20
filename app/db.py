@@ -37,6 +37,22 @@ CREATE TABLE IF NOT EXISTS project_metadata (
   value TEXT NOT NULL,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS chats (
+  conversation_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  last_message_at DATETIME
+);
+
+CREATE TABLE IF NOT EXISTS usage_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  project_id TEXT,
+  unit_type TEXT NOT NULL,
+  cost REAL DEFAULT 1.0,
+  timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -89,7 +105,9 @@ class ProjectDB:
             logger.debug(f"Created database directory: {db_dir}")
         
         # Connect to database
-        conn = sqlite3.connect(self.path)
+        # check_same_thread=False is required because the MemoryStore connection 
+        # is shared across parallel threads (ThreadPoolExecutor) in app/graph.py
+        conn = sqlite3.connect(self.path, check_same_thread=False)
         logger.debug(f"Connected to database: {self.path}")
         
         # Enable WAL (Write-Ahead Logging) mode for better concurrency
@@ -97,6 +115,7 @@ class ProjectDB:
         logger.debug("Enabled WAL mode for database")
         
         # Initialize schema
+        logger.debug(f"[ProjectDB] Executing SCHEMA (len={len(SCHEMA)})")
         conn.executescript(SCHEMA)
         
         # Check and update schema version

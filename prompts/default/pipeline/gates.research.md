@@ -17,3 +17,7 @@ Analyze the user request and determine if external research is needed.
     "freshness_required": boolean, // true if stats/news
     "stop_condition": 3 // minimum sources
 }
+
+## Input
+User Request: {{user_input}}
+Context: {{context}}
