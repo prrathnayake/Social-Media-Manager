@@ -22,7 +22,8 @@ class EncryptionManager:
     _warning_logged = False
 
     def __init__(self):
-        self.key = settings.encryption_key
+        # Robust access to encryption key (handle potential Pydantic/import issues)
+        self.key = getattr(settings, "encryption_key", os.getenv("ENCRYPTION_KEY"))
         self.cipher = None
         self.enabled = False
         
@@ -73,23 +74,53 @@ class EncryptionManager:
             # Fallback to returning raw text (assuming it's plain)
             return cipher_text
 
-def safe_join(base: str, *paths: str) -> str:
+from pathlib import Path
+
+def jail_path(root: str, relative_path: str) -> str:
     """
-    Safely join paths ensuring the result is within the base directory.
-    Prevents directory traversal attacks (e.g. ../../etc/passwd).
+    Safely resolves path ensuring it stays within root directory.
+    Uses strict commonpath check to prevent traversal.
     """
-    # 1. Resolve base to absolute path
-    base_abs = os.path.abspath(base)
+    # 1. Resolve Root
+    root_path = Path(root).resolve()
     
-    # 2. Join and resolve the target path
-    target = os.path.join(base, *paths)
-    target_abs = os.path.abspath(target)
+    # 2. Join and Resolve Candidate
+    # Note: relative_path might be absolute or using .. traversal
+    # We treat it as relative to root, but if it starts with /, os.path.join would reset.
+    # We should strip leading slashes or join carefully?
+    # os.path.join(root, "/etc") -> /etc (unsafe behavior for join).
+    # Correct way: root / relative_path.lstrip(sep) ?
     
-    # 3. Verify target starts with base
-    if not target_abs.startswith(base_abs):
-        raise ValueError(f"Security: Path traversal attempt detected. {target_abs} is outside {base_abs}")
+    # For robust "jail", we assume relative_path SHOULD be relative.
+    # If it's absolute, we reject or check if it's strictly inside?
+    # The requirement says: "Replace any prefix matching safe_join with realpath + commonpath checks"
+    
+    cand_path = (root_path / relative_path.lstrip(os.sep)).resolve()
+    
+    # 3. Check Common Path
+    # This prevents logical escapes like symlinks pointing out
+    try:
+        # Resolve resolves symlinks too.
+        if os.path.commonpath([root_path, cand_path]) != str(root_path):
+            raise ValueError(f"Security: Path escapes jail. {cand_path} is not inside {root_path}")
+    except ValueError:
+        # commonpath raises if paths are on different drives (Windows)
+        raise ValueError(f"Security: Path escapes jail (Drive mismatch). {cand_path} vs {root_path}")
         
-    return target_abs
+    return str(cand_path)
+
+# Alias for backward compatibility (or replace usages)
+def safe_join(root: str, *paths: str) -> str:
+    """
+    Safely join one or more path components to the root, ensuring confinement.
+    Wrapper around jail_path.
+    """
+    if not paths:
+        return str(Path(root).resolve())
+    
+    # helper: join all parts then check jail
+    payload = os.path.join(*paths)
+    return jail_path(root, payload)
 
 def validate_file_type(filename: str) -> bool:
     """

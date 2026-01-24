@@ -4,8 +4,10 @@ from enum import Enum, auto
 from typing import Dict, Optional, Tuple
 from dataclasses import dataclass
 from app.db import get_project_db
+from app.system_db import get_system_conn
 from app.logger import get_logger
 from app.repositories import DEFAULT_PROJECT_NAME
+from app.context import get_user_id, get_project_dir
 
 logger = get_logger()
 
@@ -31,11 +33,24 @@ class UsageLimits:
     component_gen: int
     research_run: int
     image_job: int
+    # File ops
+    file_op: int
+    pdf_extract: int
+    image_convert: int
 
 TIER_CONFIGS = {
-    UserTier.FREE: UsageLimits(chat_turn=20, component_gen=30, research_run=6, image_job=5), # Enough for 1 image (cost 5)
-    UserTier.PRO: UsageLimits(chat_turn=300, component_gen=500, research_run=100, image_job=100),
-    UserTier.TEAM: UsageLimits(chat_turn=1000, component_gen=2000, research_run=400, image_job=500)
+    UserTier.FREE: UsageLimits(
+        chat_turn=20, component_gen=30, research_run=6, image_job=5,
+        file_op=10, pdf_extract=5, image_convert=10
+    ),
+    UserTier.PRO: UsageLimits(
+        chat_turn=300, component_gen=500, research_run=100, image_job=100,
+        file_op=100, pdf_extract=50, image_convert=100
+    ),
+    UserTier.TEAM: UsageLimits(
+        chat_turn=1000, component_gen=2000, research_run=400, image_job=500,
+        file_op=500, pdf_extract=200, image_convert=500
+    )
 }
 
 # Cost weights (default app-wide)
@@ -44,7 +59,10 @@ UNIT_COSTS = {
     UnitType.CHAT_TURN: 1.0,
     UnitType.RESEARCH_RUN: 2.0,
     UnitType.IMAGE_JOB: 5.0,
-    UnitType.COMPONENT_GEN: 1.0
+    UnitType.COMPONENT_GEN: 1.0,
+    UnitType.FILE_OP: 1.0,
+    UnitType.PDF_EXTRACT: 2.0,
+    UnitType.IMAGE_CONVERT: 1.0
 }
 
 class QuotaExceededError(Exception):
@@ -52,101 +70,158 @@ class QuotaExceededError(Exception):
 
 class UsageGuard:
     """
-    Central guard for enforcing usage limits.
+    Central guard for enforcing usage limits and credit consumption.
     """
-    def __init__(self, project_dir: str, user_id: str = "cli_user", tier: UserTier = UserTier.FREE):
-        self.project_dir = project_dir
-        self.user_id = user_id
+    def __init__(self, project_dir: str = None, user_id: str = None, tier: UserTier = UserTier.FREE):
+        self.project_dir = project_dir or get_project_dir() or os.getcwd()
+        self.user_id = user_id or get_user_id()
         self.tier = tier
-        self.db = get_project_db(project_dir)
-
+    
     def _get_conn(self):
-        return self.db.connect()
+        return get_system_conn()
+
+    def renew_credits_if_due(self) -> None:
+        """
+        Check if renewal date has passed. If so, reset credits to plan limit.
+        """
+        from app.pricing import get_plan_config
+        conn = self._get_conn()
+        try:
+            # Get current renewal info
+            cur = conn.execute("SELECT tier, last_renewal_date, credit_balance FROM users WHERE id = ?", (self.user_id,))
+            row = cur.fetchone()
+            if not row: return # User likely local_user without full setup or race condition
+
+            tier_str, last_renewal, current_balance = row
+            
+            # Parse date
+            import datetime
+            # handle string format from sqlite
+            # format: YYYY-MM-DD HH:MM:SS
+            try:
+                last_date = datetime.datetime.strptime(last_renewal, "%Y-%m-%d %H:%M:%S")
+            except (ValueError, TypeError):
+                # If null or invalid, assume now requires set
+                last_date = datetime.datetime.min
+
+            now = datetime.datetime.now()
+            days_diff = (now - last_date).days
+            
+            if days_diff >= 30:
+                # Renewal due
+                plan = get_plan_config(tier_str)
+                new_balance = max(current_balance, plan.monthly_credits) # Rollover? Or Reset?
+                # Decision: Reset to monthly limit, but if they have excess (purchased?), maybe keep?
+                # Simple policy: Reset to plan max. If existing > max, don't reduce? 
+                # Better: Set to plan.monthly_credits.
+                # User asked for "renewing". Usually means "refilled to X". 
+                refill_amount = plan.monthly_credits
+                
+                # Update
+                conn.execute("""
+                    UPDATE users 
+                    SET credit_balance = ?, last_renewal_date = ?
+                    WHERE id = ?
+                """, (refill_amount, now, self.user_id))
+                conn.commit()
+                logger.info(f"Renewed credits for {self.user_id}: {refill_amount}")
+        except Exception as e:
+            logger.error(f"Credit renewal check failed: {e}")
+        finally:
+            conn.close()
 
     def check_limit(self, unit: UnitType, cost: float = None) -> bool:
         """
-        Check if the action is allowed. Raises QuotaExceededError if not.
+        Check if user has enough credits. Raises QuotaExceededError if not.
+        Autochecks renewal first.
         """
+        from app.pricing import UnitCost
+        
+        # 1. Renewal Check
+        self.renew_credits_if_due()
+        
         if cost is None:
-            cost = UNIT_COSTS.get(unit, 1.0)
+            # Map unit to cost enum
+            # UnitType keys match UnitCost keys
+            try:
+                cost_enum = getattr(UnitCost, unit.name)
+                cost = cost_enum.value
+            except AttributeError:
+                cost = 1.0 # Default fallback
             
-        limits = TIER_CONFIGS[self.tier]
-        limit_val = getattr(limits, unit.value, float('inf'))
-        
-        # Calculate current usage (simple daily reset logic for "Free", monthly for "Pro" could be added)
-        # For simplicity, we implement a "total usage ever" check or "daily" check.
-        # Let's do Daily for Free, Monthly for Pro?
-        # To keep it "clean and production ready" but simple: Just implemented simple "since start" or "last 24h" logic?
-        # The prompt says: "Free: 20/day".
-        
-        # Let's count usage in last 24 hours
         conn = self._get_conn()
         try:
-            cur = conn.execute("""
-                SELECT SUM(cost) FROM usage_events 
-                WHERE user_id = ? AND unit_type = ? 
-                AND timestamp > datetime('now', '-1 day')
-            """, (self.user_id, unit.value))
+            cur = conn.execute("SELECT credit_balance FROM users WHERE id = ?", (self.user_id,))
+            row = cur.fetchone()
+            balance = row[0] if row else 0.0
             
-            used = cur.fetchone()[0] or 0.0
+            if balance < cost:
+                raise QuotaExceededError(f"Insufficient credits. Required: {cost}, Available: {balance}")
+            
+            return True
         finally:
             conn.close()
-        
-        if used + cost > limit_val:
-            logger.warning(f"Quota exceeded for {unit.value}: Used {used}, Limit {limit_val}, Cost {cost}")
-            raise QuotaExceededError(f"Usage limit reached for {unit.value}. Used: {used}/{limit_val} (last 24h).")
-            
-        return True
 
     def record_usage(self, unit: UnitType, cost: float = None) -> None:
         """
-        Log usage after successful execution.
+        Deduct credits and log usage event.
         """
+        from app.pricing import UnitCost
+        
         if cost is None:
-            cost = UNIT_COSTS.get(unit, 1.0)
-            
+            try:
+                cost_enum = getattr(UnitCost, unit.name)
+                cost = cost_enum.value
+            except AttributeError:
+                cost = 1.0
+
         conn = self._get_conn()
         try:
-            # We use project name as project_id implicitly via the DB file location
-            # usage_events table has a project_id column, we can use the dirname
             project_id = os.path.basename(self.project_dir)
             
+            # Transaction: Deduct and Log
+            # sqlite default mode is transaction implicit? 
+            # We want atomic.
+            
+            conn.execute("BEGIN TRANSACTION")
+            
+            # Deduct
             conn.execute("""
-                INSERT INTO usage_events (user_id, project_id, unit_type, cost)
+                UPDATE users SET credit_balance = credit_balance - ? WHERE id = ?
+            """, (cost, self.user_id))
+            
+            # Log
+            conn.execute("""
+                INSERT INTO global_usage_events (user_id, project_id, unit_type, cost)
                 VALUES (?, ?, ?, ?)
             """, (self.user_id, project_id, unit.value, cost))
+            
             conn.commit()
-            logger.info(f"Recorded usage: {unit.value} (cost={cost})")
+            logger.info(f"Deducted {cost} credits for {unit.value}")
+            
         except Exception as e:
+            conn.rollback()
             logger.error(f"Failed to record usage: {e}")
         finally:
             conn.close()
 
     def get_status(self) -> Dict[str, Dict]:
         """
-        Returns usage stats for all units (last 24h).
+        Returns credit status.
         """
         conn = self._get_conn()
-        limits = TIER_CONFIGS[self.tier]
         status = {}
-        
         try:
-            for unit in UnitType:
-                if unit == UnitType.UTILITY_CALL: continue # Usually uncapped or internal
-                
-                cur = conn.execute("""
-                    SELECT SUM(cost) FROM usage_events 
-                    WHERE user_id = ? AND unit_type = ? 
-                    AND timestamp > datetime('now', '-1 day')
-                """, (self.user_id, unit.value))
-                used = cur.fetchone()[0] or 0.0
-                limit_val = getattr(limits, unit.value, float('inf'))
-                
-                status[unit.value] = {
-                    "used": used,
-                    "limit": limit_val,
-                    "remaining": max(0, limit_val - used)
+            cur = conn.execute("SELECT credit_balance, tier, last_renewal_date FROM users WHERE id = ?", (self.user_id,))
+            row = cur.fetchone()
+            if row:
+                status["credits"] = {
+                    "balance": row[0],
+                    "tier": row[1],
+                    "last_renewal": row[2]
                 }
+            else:
+                status["credits"] = {"balance": 0.0, "error": "User not found"}
         finally:
             conn.close()
         return status

@@ -207,6 +207,28 @@ class PromptBuilder:
         import hashlib
         prompt_hash = hashlib.md5(final_prompt.encode("utf-8")).hexdigest()
 
+        # Debug Logging
+        try:
+            log_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
+            if not os.path.exists(log_dir):
+                os.makedirs(log_dir, exist_ok=True)
+            
+            log_file = os.path.join(log_dir, "prompts.log")
+            
+            import datetime
+            timestamp = datetime.datetime.now().isoformat()
+            
+            with open(log_file, "a", encoding="utf-8") as f:
+                f.write(f"\n{'='*40}\n")
+                f.write(f"TIMESTAMP: {timestamp}\n")
+                f.write(f"CALL_ID:   {call_id}\n")
+                f.write(f"ROLE:      {spec.model_role}\n")
+                f.write(f"{'-'*40}\n")
+                f.write(final_prompt)
+                f.write(f"\n{'='*40}\n")
+        except Exception as e:
+            logger.warning(f"Failed to log prompt: {e}")
+
         return {
             "final_prompt": final_prompt,
             "model_role": spec.model_role,

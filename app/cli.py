@@ -23,18 +23,18 @@ from app.logger import get_logger
 from app.events import get_emitter, format_event_cli
 from memory.organic import OrganicMemory
 from app.repositories import ProjectManager, ChatManager, DEFAULT_PROJECT_NAME
-from app.usage import UsageGuard, UnitType
+from app.repositories import ProjectManager, ChatManager, DEFAULT_PROJECT_NAME
+from app.usage import UsageGuard, UnitType, UserTier
 from app.security import validate_file_type, safe_join, audit_log
+from app.system_db import init_system_db, get_system_conn
+from app.context import set_user_id, set_project_dir
 
 logger = get_logger()
 console = Console()
 
 _trace_enabled = True
 
-def _event_subscriber(event):
-    """Display agent events to CLI user."""
-    if _trace_enabled:
-        console.print(f"[dim]{format_event_cli(event)}[/dim]")
+
 
 
 class CLIContext:
@@ -44,15 +44,60 @@ class CLIContext:
         self.conversation_id: str = ""
         self.pending_attachments: List[str] = []
         self.project_dir: Optional[str] = None
+        self.user_id: str = "local_user"
+        self.tier: UserTier = UserTier.FREE
+        self.thinking_mode: bool = False
+        
+        # Initialize System DB
+        init_system_db()
+        self._load_user()
         
         # Initialize default project
         ProjectManager.ensure_default_project()
+        
+    def _load_user(self):
+        """Load or create current user details from SystemDB."""
+        # For local CLI, we default to 'local_user' but this could read from config/env
+        env_user = os.getenv("SMA_USER", "local_user")
+        
+        conn = get_system_conn()
+        try:
+            # Ensure user exists
+            conn.execute("""
+                INSERT OR IGNORE INTO users (id, username, tier)
+                VALUES (?, ?, ?)
+            """, (env_user, "Local User", "free"))
+            conn.commit()
+            
+            # Fetch details
+            cur = conn.execute("SELECT id, tier FROM users WHERE id = ?", (env_user,))
+            row = cur.fetchone()
+            if row:
+                self.user_id = row[0]
+                try:
+                    self.tier = UserTier(row[1])
+                except ValueError:
+                    self.tier = UserTier.FREE
+            else:
+                self.user_id = env_user
+                self.tier = UserTier.FREE
+        except Exception as e:
+            logger.error(f"Failed to load user: {e}")
+        finally:
+            conn.close()
+            
+        # Set context var
+        set_user_id(self.user_id)
         
     def set_project(self, name: str):
         self.project = name
         self.project_dir = ProjectManager.get_project_path(name)
         # Reset conversation when switching projects
         self.conversation_id = ""
+        
+        # Set context var
+        if self.project_dir:
+            set_project_dir(self.project_dir)
 
     def set_chat(self, conversation_id: str):
         self.conversation_id = conversation_id
@@ -63,7 +108,7 @@ class CLIAgent:
     
     def __init__(self):
         self.ctx = CLIContext()
-        get_emitter().subscribe(_event_subscriber)
+        get_emitter().subscribe(self._on_event)
         
     def start(self):
         """Main loop."""
@@ -102,14 +147,28 @@ class CLIAgent:
             console.print("[yellow]Goodbye![/yellow]")
             return False
             
-        cmd, *args = text.split(" ", 1)
-        arg = args[0].strip() if args else ""
+        cmd, *rest = text.split(" ", 1)
+        # Parse args into list, handling quotes safely? 
+        # For simplicity, split by space but maybe keeping rest as single arg for some?
+        # The new contract is: handlers accept (args: list[str])
+        
+        # Basic splitting
+        import shlex
+        try:
+            raw_args = rest[0] if rest else ""
+            args_list = shlex.split(raw_args)
+        except ValueError:
+            # Fallback for simple split if quotes unbalanced
+            args_list = rest[0].split() if rest else []
         
         handlers = {
             "/project": self.cmd_project,
             "/new": self.cmd_new,
             "/help": self.cmd_help,
+            "/new": self.cmd_new,
+            "/help": self.cmd_help,
             "/projects": self.cmd_projects,
+            "/thinking": self.cmd_thinking,
             "/chats": self.cmd_chats,
             "/chat": self.cmd_chat_select,
             "/rename": self.cmd_rename,
@@ -134,9 +193,11 @@ class CLIAgent:
         handler = handlers.get(cmd)
         if handler:
             try:
-                handler(arg)
+                # Call with list of args
+                handler(args_list)
             except Exception as e:
                 console.print(f"[red]Command error: {e}[/red]")
+                logger.error(f"Command failed: {cmd} {args_list}", exc_info=True)
         else:
             console.print(f"[red]Unknown command: {cmd}[/red]")
             
@@ -144,20 +205,40 @@ class CLIAgent:
 
     # --- Commands ---
 
-    def cmd_project(self, name: str):
-        """Switch to a project. Creates it if not exists."""
-        if not name:
+    def cmd_project(self, args: list[str]):
+        """Switch to a project. Creates it if not exists (owned by you)."""
+        if not args:
             console.print("[yellow]Usage: /project <name>[/yellow]")
             return
-        self.ctx.set_project(name)
-        console.print(f"[green]Switched to project:[/green] {name}")
-        logger.info(f"Switched project: {name}")
 
-    def cmd_new(self, name: str):
+        name = args[0]
+        user_id = self.ctx.user_id
+        
+        # 1. Try to access (Existing or Legacy)
+        if ProjectManager.check_access(name, user_id):
+            self.ctx.set_project(name)
+            console.print(f"[green]Switched to project:[/green] {name}")
+            logger.info(f"Switched project: {name} (User: {user_id})")
+            return
+
+        # 2. Check if locked (exists but check_access failed)
+        path = ProjectManager.get_project_path(name)
+        if os.path.exists(path):
+            console.print(f"[bold red]Access Denied[/bold red]: Project '{name}' belongs to another user.")
+            return
+            
+        # 3. Create New
+        ProjectManager.create_project(name, user_id)
+        self.ctx.set_project(name)
+        console.print(f"[green]Created new project:[/green] {name}")
+        logger.info(f"Created project: {name} (Owner: {user_id})")
+
+    def cmd_new(self, args: list[str]):
         """Start a new named chat in the current project."""
-        if not name:
-             name = "Untitled Chat" # Default name
-             
+        name = "Untitled Chat"
+        if args:
+            name = " ".join(args)
+              
         # Determine project (use default if none selected)
         proj = self.ctx.project or DEFAULT_PROJECT_NAME
         mgr = ChatManager(proj)
@@ -166,7 +247,7 @@ class CLIAgent:
         
         # Update context
         if not self.ctx.project:
-             self.ctx.set_project(DEFAULT_PROJECT_NAME)
+            self.ctx.set_project(DEFAULT_PROJECT_NAME)
         
         self.ctx.set_chat(cid)
         console.print(f"[green]Started new chat:[/green] '{name}' (ID: {cid[:8]}) in project '{proj}'")
@@ -223,11 +304,12 @@ class CLIAgent:
             active = "*" if cid == self.ctx.conversation_id else " "
             console.print(f" {active} [cyan]{cid[:8]}[/cyan]: {name} [dim]({created})[/dim]")
 
-    def cmd_chat_select(self, cid_fragment: str):
-        if not cid_fragment:
+    def cmd_chat_select(self, args: list[str]):
+        if not args:
              console.print("[yellow]Usage: /chat <id_fragment>[/yellow]")
              return
              
+        cid_fragment = args[0]
         proj_name = self.ctx.project or DEFAULT_PROJECT_NAME
         mgr = ChatManager(proj_name)
         chats = mgr.list_chats(limit=100)
@@ -246,13 +328,14 @@ class CLIAgent:
         else:
             console.print(f"[red]Chat ID starting with '{cid_fragment}' not found in {proj_name}.[/red]")
 
-    def cmd_rename(self, args: str):
-        parts = args.split(" ", 1)
-        if len(parts) < 2:
+    def cmd_rename(self, args: list[str]):
+        if len(args) < 2:
             console.print("[yellow]Usage: /rename <id> <new_name>[/yellow]")
             return
         
-        cid_frag, new_name = parts
+        cid_frag = args[0]
+        new_name = " ".join(args[1:])
+        
         proj_name = self.ctx.project or DEFAULT_PROJECT_NAME
         mgr = ChatManager(proj_name)
         
@@ -266,9 +349,10 @@ class CLIAgent:
         else:
              console.print("[red]Chat not found.[/red]")
 
-    def cmd_delete_chat(self, cid_frag: str):
-         if not cid_frag: return
+    def cmd_delete_chat(self, args: list[str]):
+         if not args: return
          
+         cid_frag = args[0]
          proj_name = self.ctx.project or DEFAULT_PROJECT_NAME
          mgr = ChatManager(proj_name)
          
@@ -283,18 +367,24 @@ class CLIAgent:
          else:
              console.print("[red]Chat not found.[/red]")
 
-    def cmd_ingest(self, text: str):
+    def cmd_ingest(self, args: list[str]):
         if not self._require_project(): return
-        if not text:
+        if not args:
             console.print("[yellow]Usage: /ingest <text>[/yellow]")
             return
+        
+        text = " ".join(args)
         rag = ProjectRAG(self.ctx.project_dir, settings.openai_api_key)
         n = rag.ingest_texts([text], source="cli")
         console.print(f"[green]Ingested[/green] {n} chunks.")
 
-    def cmd_ingest_file(self, path: str):
+    def cmd_ingest_file(self, args: list[str]):
         if not self._require_project(): return
-        path = path.strip('"\'')
+        if not args:
+             console.print("[yellow]Usage: /ingest_file <path>[/yellow]")
+             return
+             
+        path = args[0].strip('"\'')
         try:
             validate_file_type(path)
         except ValueError as e:
@@ -323,9 +413,13 @@ class CLIAgent:
         except Exception as e:
             console.print(f"[red]Ingest failed: {e}[/red]")
 
-    def cmd_attach(self, path: str):
+    def cmd_attach(self, args: list[str]):
         if not self._require_project(): return
-        path = path.strip('"\'')
+        if not args:
+             console.print("[yellow]Usage: /attach <path>[/yellow]")
+             return
+             
+        path = args[0].strip('"\'')
         try:
             validate_file_type(path)
         except ValueError as e:
@@ -361,14 +455,18 @@ class CLIAgent:
             table.add_row(str(m[0]), m[1][:100], m[2])
         console.print(table)
 
-    def cmd_remember(self, text: str):
+    def cmd_remember(self, args: list[str]):
         if not self._require_project(): return
+        if not args: return
+        
+        text = " ".join(args)
         self._get_organic_memory().add_memory(text, source="user")
         console.print(f"[green]Remembered:[/green] {text}")
 
-    def cmd_forget(self, arg: str):
+    def cmd_forget(self, args: list[str]):
         if not self._require_project(): return
-        om = self._get_organic_memory()
+        if not args: return
+        arg = args[0]
         try:
             if om.forget_memory_by_id(int(arg)):
                 console.print(f"[green]Forgot memory ID:[/green] {arg}")
@@ -418,10 +516,18 @@ class CLIAgent:
             console.print("\n[yellow]Select a project to see project knowledge.[/yellow]")
 
 
-    def cmd_trace(self, arg: str):
+    def cmd_trace(self, args: list[str]):
         global _trace_enabled
-        if arg == "on": _trace_enabled = True
-        elif arg == "off": _trace_enabled = False
+        if not args:
+             console.print(f"Trace is {'ON' if _trace_enabled else 'OFF'}")
+             return
+             
+        arg = args[0]
+        if arg == "on": 
+            _trace_enabled = True
+        elif arg == "off": 
+            _trace_enabled = False
+        
         console.print(f"Trace is {'ON' if _trace_enabled else 'OFF'}")
 
     def cmd_clear(self, _):
@@ -430,11 +536,12 @@ class CLIAgent:
     def cmd_usage(self, _):
         proj_name = self.ctx.project or DEFAULT_PROJECT_NAME
         proj_dir = ProjectManager.get_project_path(proj_name)
-        guard = UsageGuard(proj_dir)
         
+        guard = UsageGuard(proj_dir, user_id=self.ctx.user_id, tier=self.ctx.tier)
         status = guard.get_status()
         
-        console.print(f"\n[bold]Usage Status (Last 24h) - {proj_name}[/bold]")
+        console.print(f"\n[bold]Usage Status (Last 24h) - User: {self.ctx.user_id}[/bold]")
+
         table = Table(show_header=True, header_style="bold magenta")
         table.add_column("Unit")
         table.add_column("Used")
@@ -449,11 +556,13 @@ class CLIAgent:
 
     # --- Utility Tool Commands ---
 
-    def cmd_convert(self, args: str):
+    def cmd_convert(self, args: list[str]):
         """Convert image format. Usage: /convert <path> --to png"""
         if not self._require_project(): return
         
-        parts = args.split("--to")
+        # Reconstruct to parse safely
+        full_args = " ".join(args)
+        parts = full_args.split("--to")
         if len(parts) != 2:
             console.print("[yellow]Usage: /convert <path> --to <format>[/yellow]")
             console.print("[dim]Formats: png, jpg, webp, gif[/dim]")
@@ -466,8 +575,9 @@ class CLIAgent:
         from app.tools.image_utils import convert_format
         
         try:
-            result = convert_format(path, fmt, self.ctx.project_dir)
+            result = convert_format(path, fmt, self.ctx.project_dir, user_id=self.ctx.user_id)
             if "error" in result:
+
                 console.print(f"[red]{result['error']}[/red]")
             else:
                 console.print(f"[green]Converted![/green]")
@@ -476,11 +586,12 @@ class CLIAgent:
         except Exception as e:
             console.print(f"[red]Error: {e}[/red]")
 
-    def cmd_resize(self, args: str):
+    def cmd_resize(self, args: list[str]):
         """Resize image. Usage: /resize <path> --max 2048"""
         if not self._require_project(): return
         
-        parts = args.split("--max")
+        full_args = " ".join(args)
+        parts = full_args.split("--max")
         if len(parts) != 2:
             console.print("[yellow]Usage: /resize <path> --max <dimension>[/yellow]")
             return
@@ -495,7 +606,12 @@ class CLIAgent:
         from app.tools.image_utils import resize_image
         
         try:
-            result = resize_image(path, self.ctx.project_dir, max_dimension=max_dim)
+            result = resize_image(
+                path, 
+                self.ctx.project_dir, 
+                user_id=self.ctx.user_id, 
+                max_dimension=max_dim
+            )
             if "error" in result:
                 console.print(f"[red]{result['error']}[/red]")
             else:
@@ -505,11 +621,14 @@ class CLIAgent:
         except Exception as e:
             console.print(f"[red]Error: {e}[/red]")
 
-    def cmd_thumbnail(self, args: str):
+    def cmd_thumbnail(self, args: list[str]):
         """Create thumbnail. Usage: /thumbnail <path>"""
         if not self._require_project(): return
-        
-        path = args.strip().strip('"\'')
+        if not args:
+             console.print("[yellow]Usage: /thumbnail <path>[/yellow]")
+             return
+             
+        path = args[0].strip('"\'')
         if not path:
             console.print("[yellow]Usage: /thumbnail <path>[/yellow]")
             return
@@ -517,7 +636,7 @@ class CLIAgent:
         from app.tools.image_utils import create_thumbnail
         
         try:
-            result = create_thumbnail(path, self.ctx.project_dir)
+            result = create_thumbnail(path, self.ctx.project_dir, user_id=self.ctx.user_id)
             if "error" in result:
                 console.print(f"[red]{result['error']}[/red]")
             else:
@@ -526,17 +645,112 @@ class CLIAgent:
         except Exception as e:
             console.print(f"[red]Error: {e}[/red]")
 
-    def cmd_pdf_text(self, args: str):
+    def cmd_thinking(self, args: list[str]):
+        """Enable or disable live reasoning display: /thinking on|off"""
+        if not args:
+            state = "ON" if self.ctx.thinking_mode else "OFF"
+            console.print(f"[bold]Thinking Mode is {state}[/bold]")
+            return
+            
+        mode = args[0].lower()
+        if mode == "on":
+            self.ctx.thinking_mode = True
+            console.print("[bold green]Thinking Mode ENABLED[/bold green]")
+        elif mode == "off":
+            self.ctx.thinking_mode = False
+            console.print("[bold red]Thinking Mode DISABLED[/bold red]")
+        else:
+            console.print("[red]Usage: /thinking on|off[/red]")
+
+    def cmd_context(self, args: list[str]):
+        """Debug: Dump current agent context (summary, recent messages, memories)"""
+        if not self.ctx.project_dir:
+            console.print("[red]No project selected.[/red]")
+            return
+
+        from memory.core import MemoryStore
+        from memory.organic import OrganicMemory
+        import tiktoken
+        
+        # Initialize Stores
+        # Initialize Stores
+        db_path = os.path.join(self.ctx.project_dir, "project.sqlite3")
+        store = MemoryStore(db_path)
+        organic_memory = OrganicMemory(self.ctx.project_dir, settings.openai_api_key, store)
+        cid = self.ctx.conversation_id
+        
+        # Fetch Data
+        summary = store.get_summary(cid) or "No summary yet."
+        recent_messages = store.get_recent(cid, limit=5)
+        pinned = store.get_user_pinned_memories(self.ctx.user_id)
+        
+        # Token Estimation (approx or tiktoken)
+        try:
+            import tiktoken
+            enc = tiktoken.get_encoding("cl100k_base")
+            def count_tokens(text): return len(enc.encode(text))
+        except ImportError:
+            # Fallback estimation
+            def count_tokens(text): return len(text) // 4
+            
+        summary_tokens = count_tokens(summary)
+        msg_tokens = sum(count_tokens(m.content) for m in recent_messages)
+        
+        # UI Display
+        console.print(f"\n[bold underline]Context Inspection: {cid}[/bold underline]")
+        
+        console.print(f"\n[bold cyan]1. Summary ({summary_tokens} tokens)[/bold cyan]")
+        console.print(f"[italic]{summary}[/italic]")
+        
+        console.print(f"\n[bold cyan]2. Recent Messages (Last {len(recent_messages)}) ({msg_tokens} tokens)[/bold cyan]")
+        for m in recent_messages:
+            role_color = "green" if m.type == "human" else "blue"
+            console.print(f"[{role_color}]{m.type.upper()}: {m.content[:100]}...[/{role_color}]")
+            
+        console.print(f"\n[bold cyan]3. Pinned Memories ({len(pinned)})[/bold cyan]")
+        for p in pinned:
+            console.print(f"- {p.content}")
+            
+        console.print("\n[dim]See data/prompts.log for detailed LLM inputs.[/dim]")
+
+    def _on_event(self, event):
+        """Handle agent events (display and logging)."""
+        # Logging is handled by the Emitter (if log_path is set)
+        
+        # Display
+        if self.ctx.thinking_mode:
+            # Styled "Thinking..." block
+            # formatted = format_event_cli(event) # "[Agent] {icon} {message}"
+            icon = event.type  # e.g. "tool"
+            # Map types to colors
+            colors = {
+                "tool": "cyan",
+                "respond": "green",
+                "retrieve": "blue",
+                "scope": "magenta",
+                "error": "red"
+            }
+            color = colors.get(event.type, "dim")
+            
+            # Use raw message for cleaner look if we customize
+            # But format_event_cli handles icons. Let's reuse it but strip [Agent] prefix maybe?
+            # format_event_cli returns "[Agent] {icon} {message}"
+            
+            text = format_event_cli(event).replace("[Agent] ", "")
+            console.print(f"  [{color}]{text}[/{color}]")
+
+    def cmd_pdf_text(self, args: list[str]):
         """Extract text from PDF. Usage: /pdf_text <path> [--pages 1-3]"""
         if not self._require_project(): return
         
+        full_args = " ".join(args)
         pages = None
-        if "--pages" in args:
-            parts = args.split("--pages")
+        if "--pages" in full_args:
+            parts = full_args.split("--pages")
             path = parts[0].strip().strip('"\'')
             pages = parts[1].strip() if len(parts) > 1 else None
         else:
-            path = args.strip().strip('"\'')
+            path = full_args.strip().strip('"\'')
 
         
         if not path:
@@ -546,7 +760,12 @@ class CLIAgent:
         from app.tools.pdf_utils import extract_text
         
         try:
-            result = extract_text(path, self.ctx.project_dir, pages=pages)
+            result = extract_text(
+                path, 
+                self.ctx.project_dir, 
+                user_id=self.ctx.user_id, 
+                pages=pages
+            )
             if "error" in result:
                 console.print(f"[red]{result['error']}[/red]")
             else:
@@ -577,9 +796,18 @@ class CLIAgent:
         
         try:
             # Initialize Pipeline
-            conn = get_project_db(self.ctx.project_dir).connect()
-            store = MemoryStore(conn)
+            # Logging: Persist reasoning to project chat logs
+            log_path = os.path.join(self.ctx.project_dir, "reasoning_logs", f"{self.ctx.conversation_id}.jsonl")
+            get_emitter().set_log_path(log_path)
+
+            # Use db path for concurrent safe MemoryStore
+            db_path = os.path.join(self.ctx.project_dir, "project.sqlite3")
+            store = MemoryStore(db_path)
+            
+            # Use path for Preferences too? PreferencesManager uses direct file I/O or DB?
+            # It uses JSON file, so it's fine.
             prefs = PreferencesManager(self.ctx.project_dir)
+            
             rag = ProjectRAG(self.ctx.project_dir, settings.openai_api_key)
             self._sync_knowledge(rag, store)
             
@@ -600,11 +828,14 @@ class CLIAgent:
             state = {
                 "conversation_id": self.ctx.conversation_id,
                 "user_input": text,
-                "messages": [], # Initial empty list for LangGraph
+                "messages": [], 
                 "retrieved_docs": "",
                 "summary": "",
                 "recent": [],
-                "answer": ""
+                "answer": "",
+                # Auth context
+                "user_id": self.ctx.user_id,
+                "user_tier": self.ctx.tier.value
             }
             
             out = graph.invoke(state)

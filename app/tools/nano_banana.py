@@ -50,9 +50,8 @@ def generate_image(prompt: str, aspect_ratio: str = "1:1") -> str:
     
     # --- USAGE GUARD ---
     try:
-         # Use CWD as proxy for project dir if not available in settings
-         # Or assume single project mode until tool signature changes
-         guard = UsageGuard(os.getcwd())
+         # Use global context for project dir and user_id
+         guard = UsageGuard()
          guard.check_limit(UnitType.IMAGE_JOB)
          # Record happens only on success
     except QuotaExceededError as e:

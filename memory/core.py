@@ -17,11 +17,14 @@ logger = get_logger()
 class MemoryStore:
     """
     Stores and retrieves conversation messages and summaries.
-    
-    Attributes:
-        conn: SQLite database connection
+    Uses per-operation connections for thread safety.
     """
-    conn: sqlite3.Connection
+    db_path: str
+
+    def _get_conn(self):
+        """Helper to get safe connection context."""
+        from app.db import db_conn
+        return db_conn(self.db_path)
 
     def add_message(self, conversation_id: str, role: str, content: str) -> None:
         """
@@ -32,11 +35,12 @@ class MemoryStore:
             # ENCRYPT
             encrypted_content = crypto.encrypt(content)
             
-            self.conn.execute(
-                "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)",
-                (conversation_id, role, encrypted_content),
-            )
-            self.conn.commit()
+            with self._get_conn() as conn:
+                conn.execute(
+                    "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)",
+                    (conversation_id, role, encrypted_content),
+                )
+                conn.commit()
             logger.debug(f"Message added successfully")
         except Exception as e:
             logger.error(f"Failed to add message: {e}", exc_info=True)
@@ -48,11 +52,12 @@ class MemoryStore:
         """
         logger.debug(f"Getting recent {limit} messages for conversation {conversation_id[:8]}...")
         try:
-            cur = self.conn.execute(
-                "SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?",
-                (conversation_id, limit),
-            )
-            rows = cur.fetchall()
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    "SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?",
+                    (conversation_id, limit),
+                )
+                rows = cur.fetchall()
             
             # DECRYPT
             decrypted_rows = []
@@ -72,11 +77,12 @@ class MemoryStore:
         """
         logger.debug(f"Getting full conversation text for {conversation_id[:8]}...")
         try:
-            cur = self.conn.execute(
-                "SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id ASC",
-                (conversation_id,),
-            )
-            rows = cur.fetchall()
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    "SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id ASC",
+                    (conversation_id,),
+                )
+                rows = cur.fetchall()
             
             # DECRYPT
             decrypted_rows = [(r, crypto.decrypt(c)) for r, c in rows]
@@ -94,11 +100,12 @@ class MemoryStore:
         """
         logger.debug(f"Getting summary for conversation {conversation_id[:8]}...")
         try:
-            cur = self.conn.execute(
-                "SELECT summary FROM summaries WHERE conversation_id=?",
-                (conversation_id,),
-            )
-            row = cur.fetchone()
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    "SELECT summary FROM summaries WHERE conversation_id=?",
+                    (conversation_id,),
+                )
+                row = cur.fetchone()
             if row:
                 # DECRYPT
                 summary = crypto.decrypt(row[0])
@@ -120,12 +127,13 @@ class MemoryStore:
             # ENCRYPT
             encrypted_summary = crypto.encrypt(summary)
             
-            self.conn.execute(
-                "INSERT INTO summaries(conversation_id, summary) VALUES(?, ?) "
-                "ON CONFLICT(conversation_id) DO UPDATE SET summary=excluded.summary, updated_at=CURRENT_TIMESTAMP",
-                (conversation_id, encrypted_summary),
-            )
-            self.conn.commit()
+            with self._get_conn() as conn:
+                conn.execute(
+                    "INSERT INTO summaries(conversation_id, summary) VALUES(?, ?) "
+                    "ON CONFLICT(conversation_id) DO UPDATE SET summary=excluded.summary, updated_at=CURRENT_TIMESTAMP",
+                    (conversation_id, encrypted_summary),
+                )
+                conn.commit()
             logger.debug("Summary saved successfully")
         except Exception as e:
             logger.error(f"Failed to set summary: {e}", exc_info=True)
@@ -148,10 +156,13 @@ class MemoryStore:
                 ORDER BY last_msg_id DESC
                 LIMIT ?
             """
-            cur = self.conn.execute(query, (limit,))
+            with self._get_conn() as conn:
+                cur = conn.execute(query, (limit,))
+                rows = cur.fetchall()
+                
             # DECRYPT summary in preview
             results = []
-            for row in cur.fetchall():
+            for row in rows:
                 cid = row[0]
                 summary = row[2]
                 if summary != 'No summary':
@@ -169,60 +180,60 @@ class MemoryStore:
     def _ensure_schema(self):
         """Create or migrate tables."""
         # Organic Memories
-        self.conn.execute("""
-            CREATE TABLE IF NOT EXISTS organic_memories (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                content TEXT,
-                type TEXT DEFAULT 'fact',
-                source TEXT DEFAULT 'agent',
-                importance INTEGER DEFAULT 3,
-                expires_at TIMESTAMP,
-                is_active BOOLEAN DEFAULT 1,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        # Basic migration: check if columns exist, if not add them
-        try:
-            self.conn.execute("SELECT importance FROM organic_memories LIMIT 1")
-        except:
-            # Add missing columns
+        with self._get_conn() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS organic_memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    content TEXT,
+                    type TEXT DEFAULT 'fact',
+                    source TEXT DEFAULT 'agent',
+                    importance INTEGER DEFAULT 3,
+                    expires_at TIMESTAMP,
+                    is_active BOOLEAN DEFAULT 1,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            # Basic migration: check if columns exist, if not add them
             try:
-                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN type TEXT DEFAULT 'fact'")
-            except: pass
-            try:
-                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN source TEXT DEFAULT 'agent'")
-            except: pass
-            try:
-                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN is_active BOOLEAN DEFAULT 1")
-            except: pass
-            try:
-                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN importance INTEGER DEFAULT 3")
-            except: pass
-            try:
-                self.conn.execute("ALTER TABLE organic_memories ADD COLUMN expires_at TIMESTAMP")
-            except: pass
+                conn.execute("SELECT importance FROM organic_memories LIMIT 1")
+            except:
+                # Add missing columns
+                for col_def in [
+                    "type TEXT DEFAULT 'fact'",
+                    "source TEXT DEFAULT 'agent'",
+                    "is_active BOOLEAN DEFAULT 1",
+                    "importance INTEGER DEFAULT 3",
+                    "expires_at TIMESTAMP"
+                ]:
+                    try:
+                        conn.execute(f"ALTER TABLE organic_memories ADD COLUMN {col_def}")
+                    except: pass
     
     def get_all_memories(self) -> List[str]:
         """Fetch all ACTIVE organic memories for rebuilding index."""
         try:
-            cur = self.conn.execute(
-                "SELECT content FROM organic_memories WHERE is_active=1 ORDER BY created_at DESC"
-            )
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    "SELECT content FROM organic_memories WHERE is_active=1 ORDER BY created_at DESC"
+                )
+                rows = cur.fetchall()
             # DECRYPT
-            return [crypto.decrypt(row[0]) for row in cur.fetchall()]
+            return [crypto.decrypt(row[0]) for row in rows]
         except Exception:
             return []
 
     def list_active_memories(self, limit: int = 50) -> List[Tuple[int, str, str, str]]:
         """List active memories for CLI viewing. Returns (id, content, type, source)"""
         try:
-            cur = self.conn.execute(
-                "SELECT id, content, type, source FROM organic_memories WHERE is_active=1 ORDER BY created_at DESC LIMIT ?",
-                (limit,)
-            )
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    "SELECT id, content, type, source FROM organic_memories WHERE is_active=1 ORDER BY created_at DESC LIMIT ?",
+                    (limit,)
+                )
+                rows = cur.fetchall()
             # DECRYPT content
             results = []
-            for row in cur.fetchall():
+            for row in rows:
                 results.append((row[0], crypto.decrypt(row[1]), row[2], row[3]))
             return results
         except Exception:
@@ -231,11 +242,13 @@ class MemoryStore:
     def get_user_pinned_memories(self) -> List[str]:
         """Get memories explicitly added by user."""
         try:
-            cur = self.conn.execute(
-                "SELECT content FROM organic_memories WHERE is_active=1 AND source='user' ORDER BY created_at DESC"
-            )
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    "SELECT content FROM organic_memories WHERE is_active=1 AND source='user' ORDER BY created_at DESC"
+                )
+                rows = cur.fetchall()
             # DECRYPT
-            return [crypto.decrypt(row[0]) for row in cur.fetchall()]
+            return [crypto.decrypt(row[0]) for row in rows]
         except Exception:
             return []
 
@@ -254,11 +267,12 @@ class MemoryStore:
             # ENCRYPT
             encrypted_content = crypto.encrypt(content)
             
-            self.conn.execute(
-                "INSERT INTO organic_memories (content, source, type, importance, expires_at) VALUES (?, ?, ?, ?, ?)",
-                (encrypted_content, source, mem_type, importance, expires_at)
-            )
-            self.conn.commit()
+            with self._get_conn() as conn:
+                conn.execute(
+                    "INSERT INTO organic_memories (content, source, type, importance, expires_at) VALUES (?, ?, ?, ?, ?)",
+                    (encrypted_content, source, mem_type, importance, expires_at)
+                )
+                conn.commit()
             logger.info(f"Added organic memory (source={source}, type={mem_type}, rating={importance})")
         except Exception as e:
             logger.error(f"Failed to add organic memory: {e}")
@@ -268,17 +282,12 @@ class MemoryStore:
         Soft-delete an organic memory by content (agent tool usage).
         """
         try:
-            # ENCRYPT query too, since DB stores encrypted
-            # BUT this is tricky. Encryption is non-deterministic (random IV).
-            # searching by crypto.encrypt(content) WON'T WORK with Fernet.
-            # We must iterate and verify, OR rely on IDs (better).
-            # For now, simplistic approach: we actually can't easily search by content with non-deterministic encryption
-            # unless we bring all rows to memory.
-            # FIX: We will scan active memories, decrypt, match, then delete by ID.
-            
             target_id = None
-            cur = self.conn.execute("SELECT id, content FROM organic_memories WHERE is_active=1")
-            for row in cur.fetchall():
+            with self._get_conn() as conn:
+                cur = conn.execute("SELECT id, content FROM organic_memories WHERE is_active=1")
+                rows = cur.fetchall()
+                
+            for row in rows:
                 decrypted = crypto.decrypt(row[1])
                 if decrypted == content:
                     target_id = row[0]
@@ -295,12 +304,13 @@ class MemoryStore:
     def delete_memory_by_id(self, mem_id: int) -> bool:
         """Soft-delete memory by ID (CLI usage)."""
         try:
-            cur = self.conn.execute(
-                "UPDATE organic_memories SET is_active=0 WHERE id = ?",
-                (mem_id,)
-            )
-            self.conn.commit()
-            return cur.rowcount > 0
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    "UPDATE organic_memories SET is_active=0 WHERE id = ?",
+                    (mem_id,)
+                )
+                conn.commit()
+                return cur.rowcount > 0
         except Exception as e:
             logger.error(f"Failed to delete memory by ID: {e}")
             return False
@@ -308,8 +318,9 @@ class MemoryStore:
     def clear_all_memories(self) -> bool:
         """Soft-delete ALL memories."""
         try:
-            self.conn.execute("UPDATE organic_memories SET is_active=0")
-            self.conn.commit()
+            with self._get_conn() as conn:
+                conn.execute("UPDATE organic_memories SET is_active=0")
+                conn.commit()
             return True
         except Exception as e:
             logger.error(f"Failed to clear memories: {e}")
@@ -318,8 +329,9 @@ class MemoryStore:
     def get_metadata(self, key: str) -> Optional[str]:
         """Get project metadata value."""
         try:
-            cur = self.conn.execute("SELECT value FROM project_metadata WHERE key=?", (key,))
-            row = cur.fetchone()
+            with self._get_conn() as conn:
+                cur = conn.execute("SELECT value FROM project_metadata WHERE key=?", (key,))
+                row = cur.fetchone()
             return row[0] if row else None
         except Exception:
             return None
@@ -327,11 +339,12 @@ class MemoryStore:
     def set_metadata(self, key: str, value: str) -> None:
         """Set project metadata value."""
         try:
-            self.conn.execute(
-                "INSERT INTO project_metadata (key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP",
-                (key, value)
-            )
-            self.conn.commit()
+            with self._get_conn() as conn:
+                conn.execute(
+                    "INSERT INTO project_metadata (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP",
+                    (key, value)
+                )
+                conn.commit()
         except Exception as e:
             logger.error(f"Failed to set metadata: {e}")

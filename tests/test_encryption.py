@@ -29,20 +29,26 @@ class TestEncryption(unittest.TestCase):
         reload(app.security)
         self.crypto = app.security.EncryptionManager()
         
-        # Setup in-memory DB
-        self.conn = sqlite3.connect(":memory:")
+        # Setup temp file DB
+        import tempfile, hashlib
+        self.test_dir = tempfile.mkdtemp()
+        self.db_path = os.path.join(self.test_dir, "encrypted.sqlite3")
         
-        # Initialize Schema
-        from app.db import SCHEMA
-        self.conn.executescript(SCHEMA)
-        
+        # Initialize Store (creates schema)
         from memory.core import MemoryStore
-        self.store = MemoryStore(self.conn)
+        self.store = MemoryStore(self.db_path)
+        
+        # Connection for raw inspection
+        self.conn = sqlite3.connect(self.db_path)
         
     def tearDown(self):
         # Restore key
         settings.encryption_key = self._original_key
         self.conn.close()
+        import shutil
+        try:
+            shutil.rmtree(self.test_dir, ignore_errors=True)
+        except: pass
 
     def test_crypto_manager(self):
         """Test basic encryption/decryption"""

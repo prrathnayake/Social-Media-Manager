@@ -4,6 +4,7 @@ Covers: multi-turn conversations, session restarts, and organic memory persisten
 """
 import unittest
 import tempfile
+import os
 import shutil
 import uuid
 from memory.core import MemoryStore
@@ -16,14 +17,16 @@ class TestConversationContinuity(unittest.TestCase):
     def setUp(self):
         """Create temporary project directory and initialize memory"""
         self.test_dir = tempfile.mkdtemp()
-        self.conn = get_project_db(self.test_dir).connect()
-        self.store = MemoryStore(self.conn)
+        self.db_path = os.path.join(self.test_dir, "project.sqlite3")
+        self.store = MemoryStore(self.db_path)
         self.conversation_id = str(uuid.uuid4())
         
     def tearDown(self):
         """Clean up temporary directory"""
-        self.conn.close()
-        shutil.rmtree(self.test_dir, ignore_errors=True)
+        try:
+            shutil.rmtree(self.test_dir, ignore_errors=True)
+        except OSError:
+            pass
     
     def test_multi_turn_conversation(self):
         """Test that conversation history is maintained across multiple turns"""

@@ -10,9 +10,18 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 class TestMemoryUpgrade(unittest.TestCase):
     def setUp(self):
-        # Use in-memory DB for speed
-        self.conn = sqlite3.connect(":memory:")
-        self.store = MemoryStore(self.conn)
+        import tempfile
+        self.test_dir = tempfile.mkdtemp()
+        self.db_path = os.path.join(self.test_dir, "test.sqlite3")
+        self.store = MemoryStore(self.db_path)
+        self.conn = sqlite3.connect(self.db_path) # For verification queries
+        
+    def tearDown(self):
+        self.conn.close()
+        import shutil
+        try:
+            shutil.rmtree(self.test_dir)
+        except: pass
         
     def test_schema_migration(self):
         # Check columns exist

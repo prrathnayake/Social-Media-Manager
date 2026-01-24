@@ -76,71 +76,53 @@ class ProjectDB:
         3. Enables WAL (Write-Ahead Logging) mode for better concurrency
         4. Executes the schema SQL to create tables if they don't exist
         
-        WAL mode allows multiple readers and one writer simultaneously,
-        which is important for concurrent access patterns. The schema
-        creates two tables: 'messages' for chat history and 'summaries'
-        for conversation summaries.
-        
-        The database file is created at self.path, which is typically
-        <project_dir>/project.sqlite3.
-        
         Returns:
             sqlite3.Connection: Active database connection ready for queries
-            
-        Raises:
-            OSError: If directory creation fails
-            sqlite3.Error: If database connection or schema execution fails
-            
-        Example:
-            >>> db = ProjectDB(path="data/projects/myproj/project.sqlite3")
-            >>> conn = db.connect()
-            >>> cursor = conn.execute("SELECT COUNT(*) FROM messages")
         """
-        logger.debug(f"Connecting to project database: {self.path}")
-        
         # Ensure directory exists
         db_dir = os.path.dirname(self.path)
         if db_dir:
             os.makedirs(db_dir, exist_ok=True)
-            logger.debug(f"Created database directory: {db_dir}")
         
         # Connect to database
-        # check_same_thread=False is required because the MemoryStore connection 
-        # is shared across parallel threads (ThreadPoolExecutor) in app/graph.py
-        conn = sqlite3.connect(self.path, check_same_thread=False)
-        logger.debug(f"Connected to database: {self.path}")
+        # check_same_thread=False is allowed if we manage concurrency correctly (connection per thread)
+        conn = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
         
-        # Enable WAL (Write-Ahead Logging) mode for better concurrency
+        # Concurrency settings
         conn.execute("PRAGMA journal_mode=WAL;")
-        logger.debug("Enabled WAL mode for database")
+        conn.execute("PRAGMA busy_timeout=30000;")
         
         # Initialize schema
-        logger.debug(f"[ProjectDB] Executing SCHEMA (len={len(SCHEMA)})")
         conn.executescript(SCHEMA)
         
-        # Check and update schema version
+        # Schema Version Management
         try:
-            # Create version table if not exists
             conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER)")
-            
-            # Check current version
             cur = conn.execute("SELECT version FROM schema_version LIMIT 1")
             row = cur.fetchone()
             
             if row is None:
-                # Initialize version 1
                 conn.execute("INSERT INTO schema_version (version) VALUES (1)")
                 conn.commit()
-                logger.debug("Initialized schema version 1")
-            else:
-                logger.debug(f"Database schema version: {row[0]}")
-        except Exception as e:
-            logger.error(f"Error checking/updating schema version: {e}")
-            # Non-fatal for now, but good to log
-            
-        logger.debug("Database schema initialized")
+        except Exception:
+            pass # Suppress version check errors
         
         return conn
+
+from contextlib import contextmanager
+
+@contextmanager
+def db_conn(db_path: str):
+    """
+    Context manager for safe database connections.
+    Ensures connection is closed after use.
+    """
+    db = ProjectDB(path=db_path)
+    conn = db.connect()
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 def get_project_db(project_dir: str) -> ProjectDB:

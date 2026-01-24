@@ -18,9 +18,17 @@ def mock_registry(monkeypatch):
     builder.registry.register(spec)
     return builder.registry
 
+@pytest.fixture(autouse=True)
+def mock_usage_guard():
+    from unittest.mock import patch
+    with patch("app.llm_controller.UsageGuard") as m:
+        m.return_value.check_limit.return_value = True
+        yield m
+
 @pytest.mark.asyncio
 async def test_run_llm_success(mock_registry):
     vars = {"topic": "AI", "audience": "Devs", "goal": "Viral", "count": "3", "format": "Text"}
+    
     text, meta = await run_llm("test.social_gen", vars)
     
     assert "Hook" in text # Mock model return

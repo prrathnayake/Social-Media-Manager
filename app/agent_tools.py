@@ -10,6 +10,7 @@ from app.logger import get_logger
 
 from memory.preferences import PreferencesManager
 from app.config import settings
+import json
 
 from dataclasses import dataclass, field, asdict
 from enum import Enum

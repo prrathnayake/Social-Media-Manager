@@ -14,10 +14,11 @@ Your job is to strictly classify the user's request into one of three scopes:
 - Trend analysis for content creation.
 - Brand voice, style guides, or audience analysis.
 - Summarizing *social media* related data.
+- **Branding and Design Packages** (logos, brand kits, palettes) - even if platform is not specified.
 
 ## Treat as AMBIGUOUS (not blocked)
-- Bare image generation requests without explicit platform (ask for platform/purpose).
-- Requests mentioning "image", "photo", "model", "portrait", "visual" without context.
+- Requests mentioning "image", "photo", "model", "portrait", "visual" without context AND no clear intent.
+- Vague requests like "I have an idea" without topics.
 
 ## NOT Allowed (OUT_OF_SCOPE)
 - General research topics unrelated to content creation (e.g., "Explain Quantum Physics", "History of Rome").
@@ -31,7 +32,7 @@ Your job is to strictly classify the user's request into one of three scopes:
 - If the request explicitly mentions a platform (LinkedIn, Twitter), it's likely **SOCIAL_MEDIA_RELATED**.
 - If the request asks to "turn X into a post", it is **SOCIAL_MEDIA_RELATED**, even if X is technical.
 - If the request is a bare fact question ("What is X?"), it is **OUT_OF_SCOPE**.
-- If the request is vague ("Help me", "I have an idea"), classify as **AMBIGUOUS**.
+- **Use Defaults**: If details (platform, exact specs) are missing but the TOPIC is valid (e.g., "make a brand kit"), classify as **SOCIAL_MEDIA_RELATED**. The agent will use defaults. Do NOT classify as AMBIGUOUS just for missing details.
 
 ## Output Format (JSON)
 {

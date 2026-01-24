@@ -27,9 +27,9 @@ class TestGraphIntegration(unittest.TestCase):
         os.makedirs(self.project_dir)
         
         # Setup DB
-        self.db = get_project_db(self.project_dir)
-        self.conn = self.db.connect()
-        self.store = MemoryStore(self.conn)
+        # Setup DB (MemoryStore manages connections now)
+        self.db_path = os.path.join(self.project_dir, "project.sqlite3")
+        self.store = MemoryStore(self.db_path)
         
         # Setup Mock RAG
         self.rag = MagicMock(spec=ProjectRAG)
@@ -52,8 +52,9 @@ class TestGraphIntegration(unittest.TestCase):
         
     def tearDown(self):
         self.scope_patcher.stop()
-        self.conn.close()
-        shutil.rmtree(self.test_dir)
+        try:
+            shutil.rmtree(self.test_dir)
+        except OSError: pass
 
     def test_simple_turn_execution(self):
         """Test a simple user query -> answer flow without tools."""

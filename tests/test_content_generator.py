@@ -39,8 +39,8 @@ class TestContentGenerator(unittest.TestCase):
         # In a real unit test, mock self.generator.llm.invoke
         from unittest.mock import MagicMock
         
-        # We need to set the mock on the instance's llm attribute
-        self.generator.llm = MagicMock()
+        # We need to set the mock on the instance's llm attribute (internally _llm)
+        self.generator._llm = MagicMock()
         mock_response = MagicMock()
         mock_response.content = "Generated Content"
         self.generator.llm.invoke.return_value = mock_response
@@ -51,7 +51,7 @@ class TestContentGenerator(unittest.TestCase):
         
         # Verify call arguments
         # args[0] is the list of messages
-        call_args = self.generator.llm.invoke.call_args[0][0]
+        call_args = self.generator._llm.invoke.call_args[0][0]
         user_msg = call_args[1].content
         
         print(f"Debug: Constructed Prompt: {user_msg}")

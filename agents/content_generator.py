@@ -12,13 +12,19 @@ from memory.preferences import PreferencesManager
 logger = get_logger()
 
 class ContentGenerator:
-    def __init__(self, prefs_manager: Optional[PreferencesManager] = None):
-        self.llm = ChatOpenAI(
-            api_key=settings.openai_api_key,
-            model=settings.model,
-            temperature=0.7
-        )
+    def __init__(self, prefs_manager: Optional[PreferencesManager] = None, llm=None):
+        self._llm = llm
         self.prefs = prefs_manager
+        
+    @property
+    def llm(self):
+        if self._llm is None:
+            self._llm = ChatOpenAI(
+                api_key=settings.openai_api_key,
+                model=settings.model,
+                temperature=0.7
+            )
+        return self._llm
 
     def generate_content(self, topic: str, platform: str) -> str:
         """

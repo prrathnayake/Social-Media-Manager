@@ -28,8 +28,8 @@ class TestMemoryManagement(unittest.TestCase):
     def setUp(self):
         """Create temporary project directory and initialize memory systems"""
         self.test_dir = tempfile.mkdtemp()
-        self.conn = get_project_db(self.test_dir).connect()
-        self.store = MemoryStore(self.conn)
+        self.db_path = os.path.join(self.test_dir, "project.sqlite3")
+        self.store = MemoryStore(self.db_path)
         
         # Mock API key for organic memory
         self.api_key = os.getenv("OPENAI_API_KEY", "test-key")
@@ -43,8 +43,9 @@ class TestMemoryManagement(unittest.TestCase):
     def tearDown(self):
         """Clean up temporary directory"""
         self.settings_patcher.stop()
-        self.conn.close()
-        shutil.rmtree(self.test_dir, ignore_errors=True)
+        try:
+            shutil.rmtree(self.test_dir, ignore_errors=True)
+        except OSError: pass
     
     def test_remember_user_preference(self):
         """Test explicitly remembering a user preference"""

@@ -72,6 +72,10 @@ class State(TypedDict):
     intent_confirmed: bool
     confirmed_intent: str  # e.g. "IMAGE_GENERATION"
     target_platform: str   # e.g. "instagram"
+    
+    # Phase 12: Auth & Multi-tenancy
+    user_id: str
+    user_tier: str
 
 
 def build_graph(
@@ -144,7 +148,8 @@ def build_graph(
         "IMAGE_PROMPT_HELP": {"prompt", "nano banana", "image prompt", "how to write", "prompt for"},
         "IMAGE_GENERATION": {"generate image", "create image", "make image", "photo of", "picture of"},
         "SOCIAL_POST_CREATE": {"post", "caption", "model post", "write post", "create post"},
-        "UTILITY_FILE_OP": {"convert", "resize", "thumbnail", "pdf text", "extract text"}
+        "UTILITY_FILE_OP": {"convert", "resize", "thumbnail", "pdf text", "extract text"},
+        "BRAND_DESIGN_PACKAGE": {"brand kit", "design package", "branding", "logo", "brand identity"}
     }
     
     def detect_intent_from_keywords(text: str) -> str | None:
@@ -160,7 +165,8 @@ def build_graph(
         "yes", "yep", "yeah", "sure", "ok", "okay", "go", "do it",
         "instagram", "tiktok", "linkedin", "twitter", "facebook", "youtube",
         "post", "ad", "story", "reel", "profile", "banner", "thumbnail",
-        "use my prompt", "use it", "generate", "create it"
+        "use my prompt", "use it", "generate", "create it", "confirm",
+        "go ahead", "generate now", "proceed", "execute"
     }
     
     # "You decide" escape hatch - skip further clarification
@@ -192,11 +198,29 @@ def build_graph(
         # Intent Latch: Skip re-classification if intent already confirmed
         if state.get("intent_confirmed", False):
             logger.info("Intent already confirmed, skipping scope guard")
-            return state
+            return state # IMMEDIATELY RETURN to bypass any re-evaluation
         
         user_input = state["user_input"]
         prev_scope = state.get("scope_data", {})
         prev_intent = prev_scope.get("intent")
+        
+        # 0. Strict Confirmation Command Check
+        # Treat these as execution commands, not questions
+        if prev_intent and is_confirmation(user_input):
+             logger.info(f"Strict confirmation detected for {prev_intent}")
+             state["intent_confirmed"] = True
+             state["confirmed_intent"] = prev_intent
+             # Ensure we keep existing platform or default
+             if not state.get("target_platform"):
+                 state["target_platform"] = "instagram" 
+             
+             # Force clean scope data
+             state["scope_data"] = {
+                 "scope": "SOCIAL_MEDIA_RELATED",
+                 "intent": prev_intent,
+                 "reasoning": "User confirmed intent via command."
+             }
+             return state
         
         # 1. "You decide" escape hatch - auto-confirm with defaults
         if prev_intent and is_no_clarify(user_input):
@@ -234,17 +258,35 @@ def build_graph(
             logger.info(f"Detected intent from keywords: {detected_intent}")
             platform = extract_platform(user_input)
             
+            # Policy: Strong intent keywords override vague scope
+            # If we know the intent, we assume SOCIAL_MEDIA_RELATED and auto-confirm defaults if needed.
+            
             state["scope_data"] = {
                 "scope": "SOCIAL_MEDIA_RELATED",
                 "intent": detected_intent,
                 "reasoning": f"Matched keyword pattern for {detected_intent}."
             }
             
-            # Auto-confirm if platform is also specified
-            if platform:
+            # Auto-confirm logic
+            should_confirm = False
+            
+            # BRAND_DESIGN_PACKAGE: Always confirm, default to Instagram + Web if missing
+            if detected_intent == "BRAND_DESIGN_PACKAGE":
+                should_confirm = True
+                if not platform:
+                    platform = "instagram" # Default
+                    logger.info("Defaulting Branding to Instagram")
+            
+            # Others: Confirm if platform present, or if it's UTILITY/HELP
+            elif detected_intent in ["UTILITY_FILE_OP", "IMAGE_PROMPT_HELP"]:
+                should_confirm = True
+            elif platform:
+                should_confirm = True
+                
+            if should_confirm:
                 state["intent_confirmed"] = True
                 state["confirmed_intent"] = detected_intent
-                state["target_platform"] = platform
+                state["target_platform"] = platform or "instagram"
             
             return state
         
@@ -286,11 +328,17 @@ def build_graph(
 
     def greeting_router(state: State):
         """Skip heavy research for greetings, short queries, or confirmed image intents."""
+        
+        # EXECUTION BYPASS: If intent is confirmed, SKIP EVERYTHING else.
+        if state.get("intent_confirmed"):
+             logger.info("Intent CONFIRMED -> Bypassing Research/Inspiration Gates")
+             return "build_prompt"
+
         txt = state["user_input"].lower().strip()
         
         # Skip research for confirmed image generation (direct to tool execution)
-        if state.get("intent_confirmed") and state.get("confirmed_intent") == "IMAGE_GENERATION":
-            logger.info("Skipping research gates for confirmed IMAGE_GENERATION")
+        if state.get("confirmed_intent") == "IMAGE_GENERATION":
+            logger.info("Skipping research gates for IMAGE_GENERATION")
             return "build_prompt"
         
         if len(txt) < 8 or txt in ["hi", "hello", "hey", "test"]:
@@ -567,51 +615,66 @@ def build_graph(
         emit("tool", f"Executing {len(last_message.tool_calls)} tool(s)")
         tool_results = []
         
+        # Cache for tool outputs to prevent re-execution/contamination
+        # Key: tool_call_id, Value: result
+        execution_cache = {}
+        
         for call in last_message.tool_calls:
             name = call["name"]
             args = call.get("args", {})
             call_id = call["id"]
             
-            try:
-                # Direct tool lookup from our list to ensure we use the bound instances
-                selected_tool = next((t for t in tools if t.name == name), None)
-                if selected_tool:
-                    # Vision: Ensure file_path is safe.
-                    if "file_path" in args:
-                        file_path = args["file_path"]
-                        if not os.path.exists(file_path):
-                            result = f"Error: Image file not found at {file_path}"
-                        else:
-                            # Security: Prevent arbitrary file read
-                            from app.security import safe_join
-                            try:
-                                # Validate that file_path is within allowable data directories
-                                # We allow data_dir (projects) or assets_dir (static assets)
-                                # Using safe_join acts as a validator check
-                                safe_join(settings.data_dir, file_path)
-                            except ValueError:
-                                # Try assets dir backup
+            # Check cache first
+            if call_id in execution_cache:
+                result = execution_cache[call_id]
+            else:
+                result = None # Reset result
+                
+                try:
+                    # Direct tool lookup from our list to ensure we use the bound instances
+                    selected_tool = next((t for t in tools if t.name == name), None)
+                    if selected_tool:
+                        # Vision: Ensure file_path is safe.
+                        if "file_path" in args:
+                            file_path = args["file_path"]
+                            if not os.path.exists(file_path):
+                                result = f"Error: Image file not found at {file_path}"
+                            else:
+                                # Security: Prevent arbitrary file read
+                                from app.security import safe_join
                                 try:
-                                    safe_join(settings.assets_dir, file_path)
+                                    # Validate that file_path is within allowable data directories
+                                    # We allow data_dir (projects) or assets_dir (static assets)
+                                    # Using safe_join acts as a validator check
+                                    safe_join(settings.data_dir, file_path)
                                 except ValueError:
-                                    result = f"Security Error: Access denied to {file_path}. File must be in project data."
-                            if "result" not in locals(): # If no security error, proceed
-                                result = selected_tool.invoke(args)
+                                    # Try assets dir backup
+                                    try:
+                                        safe_join(settings.assets_dir, file_path)
+                                    except ValueError:
+                                        result = f"Security Error: Access denied to {file_path}. File must be in project data."
+                                
+                                # Only proceed if no security error set result
+                                if result is None:
+                                    result = selected_tool.invoke(args)
+                        else:
+                            result = selected_tool.invoke(args)
                     else:
-                        result = selected_tool.invoke(args)
-                else:
-                    result = f"Error: Tool {name} not found."
-
-                # Special handling for brief updates
-                if name == "update_image_brief" and isinstance(result, str) and result.startswith("BRIEF_UPDATE: "):
-                    try:
-                        updates = json.loads(result.replace("BRIEF_UPDATE: ", ""))
-                        state["image_brief"].update(updates)
-                        result = "Brief updated successfully."
-                    except: pass
-            except Exception as e:
-                logger.warning(f"Tool execution failed for {name}: {e}", exc_info=True)
-                result = f"Error executing {name}: {str(e)}"
+                        result = f"Error: Tool {name} not found."
+    
+                    # Special handling for brief updates
+                    if name == "update_image_brief" and isinstance(result, str) and result.startswith("BRIEF_UPDATE: "):
+                        try:
+                            updates = json.loads(result.replace("BRIEF_UPDATE: ", ""))
+                            state["image_brief"].update(updates)
+                            result = "Brief updated successfully."
+                        except: pass
+                except Exception as e:
+                    logger.warning(f"Tool execution failed for {name}: {e}", exc_info=True)
+                    result = f"Error executing {name}: {str(e)}"
+                
+                # Cache result
+                execution_cache[call_id] = result
             
             tool_results.append(ToolMessage(tool_call_id=call_id, content=str(result), name=name))
             
@@ -642,6 +705,10 @@ def build_graph(
     def rate_memory_node(state: State) -> State:
         if not organic_memory: return state
         
+        # Don't save memory for blocked/ambiguous interactions
+        if state.get("scope_data", {}).get("scope") != "SOCIAL_MEDIA_RELATED":
+            return state
+        
         def run_rating():
             conversation_snippet = f"User: {state['user_input']}\nAssistant: {state['answer']}"
             rag_context = state.get("retrieved_docs", "")
@@ -650,13 +717,17 @@ def build_graph(
                 if memories:
                     for m in memories:
                         if m.get('importance', 0) >= 1:
-                            organic_memory.add_memory(
-                                content=m['content'],
-                                source=m.get('source', 'agent'),
-                                mem_type=m.get('type', 'fact'),
-                                importance=m.get('importance', 3),
-                                expires_at=None 
-                            )
+                            # CRITICAL: Only save USER source memories
+                            if m.get('source') == 'user':
+                                organic_memory.add_memory(
+                                    content=m['content'],
+                                    source='user',
+                                    mem_type=m.get('type', 'fact'),
+                                    importance=m.get('importance', 3),
+                                    expires_at=None 
+                                )
+                            else:
+                                logger.debug(f"Skipping non-user memory: {m.get('content')}")
             except Exception as e:
                 logger.warning(f"Memory rating failed: {e}")
         

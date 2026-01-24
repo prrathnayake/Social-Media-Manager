@@ -41,8 +41,7 @@ class TestRefinements(unittest.TestCase):
         faiss_path = "tests/test_faiss_idx"
         if os.path.exists(faiss_path): shutil.rmtree(faiss_path)
         
-        conn = ProjectDB(db_path).connect()
-        store = MemoryStore(conn)
+        store = MemoryStore(db_path)
         
         with patch("memory.organic.OpenAIEmbeddings", return_value=MockEmbeddings()):
             om = OrganicMemory(".", "fake-key", store)
@@ -78,9 +77,11 @@ class TestRefinements(unittest.TestCase):
             # Don't fail on this legacy test
             print(f"SKIP: Compiler issue: {e}")
 
-        # Clean up - close connection first to avoid Windows file lock
-        conn.close()
-        if os.path.exists(db_path): os.remove(db_path)
+        # Clean up
+        if os.path.exists(db_path): 
+            try:
+                os.remove(db_path)
+            except: pass
         if os.path.exists(faiss_path): shutil.rmtree(faiss_path)
 
 if __name__ == "__main__":

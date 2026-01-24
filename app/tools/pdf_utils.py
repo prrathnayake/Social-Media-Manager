@@ -74,6 +74,7 @@ def _parse_page_range(pages: str, total_pages: int) -> List[int]:
 def extract_text(
     pdf_path: str,
     project_dir: str,
+    user_id: str = "cli_user",
     pages: Optional[str] = None,
     max_chars: int = MAX_EXTRACTED_CHARS
 ) -> Dict[str, Any]:
@@ -95,7 +96,7 @@ def extract_text(
     safe_input = _validate_pdf_input(pdf_path, project_dir)
     
     try:
-        guard = UsageGuard(project_dir)
+        guard = UsageGuard(project_dir, user_id=user_id)
         guard.check_limit(UnitType.PDF_EXTRACT)
     except QuotaExceededError as e:
         return {"error": str(e)}
@@ -118,8 +119,12 @@ def extract_text(
             break
         
         page = reader.pages[idx]
-        text = page.extract_text() or ""
+        text = page.extract_text()
         
+        # Handle None or empty
+        if not text:
+            continue
+            
         remaining = max_chars - chars_count
         if len(text) > remaining:
             text = text[:remaining] + "\n[TRUNCATED]"
@@ -134,10 +139,10 @@ def extract_text(
     
     guard.record_usage(UnitType.PDF_EXTRACT)
     audit_log.log_event("PDF_EXTRACT", details={
-        "input": pdf_path, "output": output_path, "pages": len(page_indices)
+        "input": pdf_path, "output": output_path, "pages": len(page_indices), "user_id": user_id
     })
     
-    logger.info(f"Extracted {chars_count} chars from {len(page_indices)} pages of {pdf_path}")
+    logger.info(f"Extracted {chars_count} chars from {len(page_indices)} pages of {pdf_path} (user: {user_id})")
     
     return {
         "text_path": output_path,
@@ -181,7 +186,8 @@ def count_pages(pdf_path: str, project_dir: str) -> Dict[str, Any]:
 def split_pdf(
     pdf_path: str,
     project_dir: str,
-    pages: str
+    pages: str,
+    user_id: str = "cli_user"
 ) -> Dict[str, Any]:
     """
     Split PDF by extracting specific pages.
@@ -200,7 +206,7 @@ def split_pdf(
     safe_input = _validate_pdf_input(pdf_path, project_dir)
     
     try:
-        guard = UsageGuard(project_dir)
+        guard = UsageGuard(project_dir, user_id=user_id)
         guard.check_limit(UnitType.FILE_OP)
     except QuotaExceededError as e:
         return {"error": str(e)}

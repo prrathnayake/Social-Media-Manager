@@ -63,9 +63,10 @@ def _strip_exif(img: Image.Image) -> Image.Image:
 
 
 def convert_format(
-    input_path: str,
-    output_format: str,
+    file_path: str,
+    target_format: str,
     project_dir: str,
+    user_id: str = "cli_user",
     quality: int = 85,
     strip_exif: bool = True
 ) -> Dict[str, Any]:
@@ -73,9 +74,10 @@ def convert_format(
     Convert image to different format.
     
     Args:
-        input_path: Path relative to project directory
-        output_format: Target format (png, jpg, webp)
+        file_path: Path relative to project directory
+        target_format: Target format (png, jpg, webp)
         project_dir: Project directory for file jailing
+        user_id: Identifier for the user performing the operation
         quality: JPEG/WebP quality (1-100)
         strip_exif: Remove EXIF metadata (default True)
     
@@ -83,15 +85,15 @@ def convert_format(
         Dict with output_path, bytes_before, bytes_after, format
     """
     # Validate
-    safe_input = _validate_image_input(input_path, project_dir)
+    safe_input = _validate_image_input(file_path, project_dir)
     
-    output_format = output_format.lower().strip(".")
+    output_format = target_format.lower().strip(".")
     if output_format not in ALLOWED_OUTPUT_FORMATS:
         raise ValueError(f"Invalid output format: {output_format}")
     
     # Quota check
     try:
-        guard = UsageGuard(project_dir)
+        guard = UsageGuard(project_dir, user_id=user_id)
         guard.check_limit(UnitType.IMAGE_CONVERT)
     except QuotaExceededError as e:
         return {"error": str(e)}
@@ -107,7 +109,7 @@ def convert_format(
         if output_format in ("jpg", "jpeg") and img.mode in ("RGBA", "P"):
             img = img.convert("RGB")
         
-        output_path = _get_output_path(project_dir, input_path, output_format)
+        output_path = _get_output_path(project_dir, file_path, output_format)
         
         save_kwargs = {}
         if output_format in ("jpg", "jpeg", "webp"):
@@ -122,10 +124,10 @@ def convert_format(
     # Record usage
     guard.record_usage(UnitType.IMAGE_CONVERT)
     audit_log.log_event("IMAGE_CONVERT", details={
-        "input": input_path, "output": output_path, "format": output_format
+        "input": file_path, "output": output_path, "format": output_format, "user_id": user_id
     })
     
-    logger.info(f"Converted {input_path} to {output_format}: {bytes_before} -> {bytes_after} bytes")
+    logger.info(f"Converted {file_path} to {output_format}: {bytes_before} -> {bytes_after} bytes (user: {user_id})")
     
     return {
         "output_path": output_path,
@@ -136,9 +138,10 @@ def convert_format(
 
 
 def resize_image(
-    input_path: str,
+    file_path: str,
     project_dir: str,
-    max_dimension: int = 2048,
+    user_id: str = "cli_user",
+    max_dimension: int = 1024,
     output_format: Optional[str] = None,
     strip_exif: bool = True
 ) -> Dict[str, Any]:
@@ -146,8 +149,9 @@ def resize_image(
     Resize image to fit within max dimension while preserving aspect ratio.
     
     Args:
-        input_path: Path relative to project directory
+        file_path: Path relative to project directory
         project_dir: Project directory for file jailing
+        user_id: Identifier for the user performing the operation
         max_dimension: Maximum width or height
         output_format: Optional new format, keeps original if None
         strip_exif: Remove EXIF metadata (default True)
@@ -155,10 +159,10 @@ def resize_image(
     Returns:
         Dict with output_path, original_size, new_size
     """
-    safe_input = _validate_image_input(input_path, project_dir)
+    safe_input = _validate_image_input(file_path, project_dir)
     
     try:
-        guard = UsageGuard(project_dir)
+        guard = UsageGuard(project_dir, user_id=user_id)
         guard.check_limit(UnitType.FILE_OP)
     except QuotaExceededError as e:
         return {"error": str(e)}
@@ -180,12 +184,16 @@ def resize_image(
             resized = _strip_exif(resized)
         
         # Determine output format
-        ext = output_format or os.path.splitext(input_path)[1].strip(".")
-        output_path = _get_output_path(project_dir, input_path, ext)
+        ext = output_format or os.path.splitext(file_path)[1].strip(".")
+        output_path = _get_output_path(project_dir, file_path, ext)
         
         resized.save(output_path)
     
     guard.record_usage(UnitType.FILE_OP)
+    audit_log.log_event("IMAGE_RESIZE", details={
+        "input": file_path, "output": output_path, "max_dimension": max_dimension, "user_id": user_id
+    })
+    logger.info(f"Resized {file_path} to {new_size} (max_dim: {max_dimension}) (user: {user_id})")
     
     return {
         "output_path": output_path,
@@ -195,16 +203,16 @@ def resize_image(
 
 
 def create_thumbnail(
-    input_path: str,
+    file_path: str,
     project_dir: str,
-    size: tuple = (256, 256),
+    user_id: str = "cli_user",
+    size: Tuple[int, int] = (128, 128),
     output_format: str = "png"
 ) -> Dict[str, Any]:
     """
     Create thumbnail from image.
     
     Args:
-        input_path: Path relative to project directory
         project_dir: Project directory for file jailing
         size: Thumbnail size (width, height)
         output_format: Output format
@@ -212,10 +220,17 @@ def create_thumbnail(
     Returns:
         Dict with output_path, thumbnail_size
     """
-    safe_input = _validate_image_input(input_path, project_dir)
+    safe_input = _validate_image_input(file_path, project_dir)
+    
+    # Auth Check
+    if user_id:
+        from app.repositories import ProjectManager
+        project_name = os.path.basename(project_dir)
+        if not ProjectManager.check_access(project_name, user_id):
+             return {"error": f"Access Denied: User '{user_id}' cannot access project '{project_name}'"}
     
     try:
-        guard = UsageGuard(project_dir)
+        guard = UsageGuard(project_dir, user_id=user_id)
         guard.check_limit(UnitType.FILE_OP)
     except QuotaExceededError as e:
         return {"error": str(e)}
@@ -224,7 +239,7 @@ def create_thumbnail(
         img.thumbnail(size, Image.LANCZOS)
         img = _strip_exif(img)
         
-        output_path = _get_output_path(project_dir, f"thumb_{os.path.basename(input_path)}", output_format)
+        output_path = _get_output_path(project_dir, f"thumb_{os.path.basename(file_path)}", output_format)
         img.save(output_path)
     
     guard.record_usage(UnitType.FILE_OP)
@@ -236,8 +251,9 @@ def create_thumbnail(
 
 
 def compress_image(
-    input_path: str,
+    file_path: str,
     project_dir: str,
+    user_id: str = "cli_user",
     quality: int = 60,
     strip_exif: bool = True
 ) -> Dict[str, Any]:
@@ -253,11 +269,11 @@ def compress_image(
     Returns:
         Dict with output_path, bytes_before, bytes_after, compression_ratio
     """
-    safe_input = _validate_image_input(input_path, project_dir)
+    safe_input = _validate_image_input(file_path, project_dir)
     bytes_before = os.path.getsize(safe_input)
     
     try:
-        guard = UsageGuard(project_dir)
+        guard = UsageGuard(project_dir, user_id=user_id)
         guard.check_limit(UnitType.FILE_OP)
     except QuotaExceededError as e:
         return {"error": str(e)}
@@ -267,7 +283,7 @@ def compress_image(
             img = _strip_exif(img)
         
         # Use WebP for best compression
-        output_path = _get_output_path(project_dir, input_path, "webp")
+        output_path = _get_output_path(project_dir, file_path, "webp")
         img.save(output_path, "WEBP", quality=quality, optimize=True)
     
     bytes_after = os.path.getsize(output_path)
