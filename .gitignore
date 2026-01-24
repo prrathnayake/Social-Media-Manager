@@ -26,9 +26,10 @@ env/
 ENV/
 .venv
 
-# Environment variables
+# Environment variables / Secrets
 .env
 .env.local
+.env.*.local
 
 # IDE
 .vscode/
@@ -41,21 +42,38 @@ ENV/
 logs/
 *.log
 
-# Project data
+# Project data (user-specific)
 data/
 *.sqlite3
 *.sqlite
 *_faiss/
 assets/
 
+# Knowledge files (user RAG data)
+knowledge/
+
+# Chat history (user conversations)
+chats/
+
+# FAISS indices
+memory_faiss/
+rag_faiss/
+
 # OS
 .DS_Store
 Thumbs.db
 
-# Temporary files / Junk
+# Temporary files / Test outputs
 *.tmp
 *.bak
 *.cache
 test_out.*
 temp_*
+test_result.*
+*_original.py
+verify_log.txt
+debug_*.txt
+*_output*.txt
 
+# Pytest
+.pytest_cache/

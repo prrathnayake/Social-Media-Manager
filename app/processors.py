@@ -178,6 +178,20 @@ class ControlDecision(BaseProcessor):
                 "reason": "Deterministic rejection override"
             }
 
+        # GREETING HANDLER: Route simple greetings directly to build_prompt for response generation
+        if re.search(r"^\s*(hi|hello|hey|good morning|good afternoon|good evening|howdy|greetings|yo|sup|what's up|whats up)(\b|[.,!?]|$)", user_msg):
+            logger.info("Deterministic Override: Greeting detected, routing to build_prompt.")
+            return {
+                "next_node": "build_prompt",
+                "execution_mode": "COLLECTING",
+                "approval_required": False,
+                "awaiting_user": False,
+                "skip_nodes": ["research_gate", "inspiration_gate", "synthesize", "extract_patterns"],
+                "questions": [],
+                "missing_fields": [],
+                "reason": "Greeting - direct response"
+            }
+
         # 1. Build Prompt
         try:
             result = builder.build(
