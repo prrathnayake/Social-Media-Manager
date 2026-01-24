@@ -58,6 +58,14 @@ class PromptRegistry:
             model_role="utility"
         ))
 
+        # --- CONTROLLER ---
+        self.register(PromptSpec(
+            call_id="controller",
+            blocks=["controller.md"], # In prompts/controller.md
+            required_vars=["execution_mode", "user_message"],
+            model_role="utility"
+        ))
+
         # --- CREATIVE GENERATION ---
         self.register(PromptSpec(
             call_id="hooks.generate",
@@ -99,6 +107,13 @@ class PromptRegistry:
             call_id="pipeline.patterns",
             blocks=["default/pipeline/processors.patterns.md"],
             required_vars=["content_samples"],
+            model_role="utility"
+        ))
+        
+        self.register(PromptSpec(
+            call_id="pipeline.qa",
+            blocks=["default/pipeline/gates.qa.md"],
+            required_vars=["user_input", "context"],
             model_role="utility"
         ))
 

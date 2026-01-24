@@ -20,24 +20,40 @@ def analyze_image(file_path: str, query: str = "Describe this image in detail.")
     Analyze an attached image file.
     
     Args:
-        file_path: Absolute path to the image file.
+        file_path: Absolute path to the image file OR a web URL (http/https).
         query: Specific question or instruction for analysis.
     """
-    if not os.path.exists(file_path):
-        return f"Error: Image file not found at {file_path}"
+    is_url = file_path.startswith("http://") or file_path.startswith("https://")
 
-    # Security: Prevent arbitrary file read
-    from app.security import safe_join
-    try:
-        # Validate that file_path is within allowable data directories
-        # We allow data_dir (projects)
-        safe_join(settings.data_dir, file_path)
-    except ValueError:
-         return f"Security Error: Access denied to {file_path}. File must be in project data."
+    if not is_url:
+        if not os.path.exists(file_path):
+            return f"Error: Image file not found at {file_path}"
+    
+        # Security: Prevent arbitrary file read
+        from app.security import safe_join
+        try:
+            # Validate that file_path is within allowable data directories
+            # We allow data_dir (projects)
+            safe_join(settings.data_dir, file_path)
+        except ValueError:
+             return f"Security Error: Access denied to {file_path}. File must be in project data."
         
     try:
-        # 1. Encode image
-        base64_image = encode_image(file_path)
+        # Prepare content based on type
+        if is_url:
+             image_content = {
+                "type": "image_url",
+                "image_url": {"url": file_path}
+            }
+        else:
+            # 1. Encode image
+            base64_image = encode_image(file_path)
+            image_content = {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:image/jpeg;base64,{base64_image}"
+                },
+            }
         
         # 2. Invoke Vision Model (Must be GPT-4o or similar)
         # We use a dedicated instance to ensure vision capability regardless of main specific setting
@@ -51,12 +67,7 @@ def analyze_image(file_path: str, query: str = "Describe this image in detail.")
         message = HumanMessage(
             content=[
                 {"type": "text", "text": query},
-                {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": f"data:image/jpeg;base64,{base64_image}"
-                    },
-                },
+                image_content,
             ]
         )
         

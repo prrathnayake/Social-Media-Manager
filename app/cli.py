@@ -186,8 +186,12 @@ class CLIAgent:
             # Utility tools
             "/convert": self.cmd_convert,
             "/resize": self.cmd_resize,
-            "/thumbnail": self.cmd_thumbnail,
-            "/pdf_text": self.cmd_pdf_text
+            "/pdf_text": self.cmd_pdf_text,
+            # Auth
+            "/login": self.cmd_login,
+            "/register": self.cmd_register,
+            "/balance": self.cmd_balance,
+            "/logout": self.cmd_logout
         }
         
         handler = handlers.get(cmd)
@@ -277,6 +281,9 @@ class CLIAgent:
             ("/resize <path> --max 2048", "Resize image"),
             ("/thumbnail <path>", "Create thumbnail"),
             ("/pdf_text <path> --pages 1-3", "Extract text from PDF"),
+            ("/login <user> <pass>", "Login"),
+            ("/register <user> <pass>", "Register"),
+            ("/balance", "Check credits"),
             ("/exit", "Exit")
         ]
         for cmd, desc in cmds:
@@ -553,6 +560,75 @@ class CLIAgent:
             table.add_row(k, str(v['used']), str(v['limit']), f"[{style}]{v['remaining']}[/{style}]")
             
         console.print(table)
+
+    def cmd_balance(self, _):
+        """Show current credit balance."""
+        # Use system DB via UsageGuard
+        guard = UsageGuard(user_id=self.ctx.user_id, tier=self.ctx.tier)
+        status = guard.get_status()
+        
+        balance = status.get("credits", {}).get("balance", 0.0)
+        tier = status.get("credits", {}).get("tier", "unknown")
+        date = status.get("credits", {}).get("last_renewal", "N/A")
+        
+        console.print(f"\n[bold]Credit Balance ({self.ctx.user_id}):[/bold] {balance} credits")
+        console.print(f"[dim]Plan: {tier} | Resets: {date}[/dim]")
+
+    def cmd_login(self, args: list[str]):
+        """Login: /login <username> <password>"""
+        if len(args) != 2:
+            console.print("[yellow]Usage: /login <username> <password>[/yellow]")
+            return
+            
+        username, password = args[0], args[1]
+        from app.auth import AuthManager
+        
+        user_id = AuthManager.authenticate_user(username, password)
+        if user_id:
+            self.ctx.user_id = user_id
+            # Reload tier
+            conn = get_system_conn()
+            tier_row = conn.execute("SELECT tier FROM users WHERE id=?", (user_id,)).fetchone()
+            conn.close()
+            
+            if tier_row:
+                try:
+                    self.ctx.tier = UserTier(tier_row[0])
+                except ValueError:
+                    self.ctx.tier = UserTier.FREE
+            
+            # Update global context
+            set_user_id(user_id)
+            os.environ["SMA_USER"] = user_id # Persist for session?
+            
+            console.print(f"[green]Logged in as {username} ({user_id})[/green]")
+        else:
+            console.print("[red]Login failed. Invalid credentials.[/red]")
+
+    def cmd_register(self, args: list[str]):
+        """Register: /register <username> <password> [tier=free]"""
+        if len(args) < 2:
+            console.print("[yellow]Usage: /register <username> <password> [tier][/yellow]")
+            return
+            
+        username, password = args[0], args[1]
+        tier = args[2] if len(args) > 2 else "free"
+        
+        from app.auth import AuthManager
+        
+        user_id = AuthManager.register_user(username, password, tier)
+        if user_id:
+            console.print(f"[green]Registered {username} successfully![/green]")
+            console.print("Use /login to sign in.")
+        else:
+            console.print("[red]Registration failed.[/red]")
+
+    def cmd_logout(self, _):
+        """Logout current user."""
+        self.ctx.user_id = "local_user"
+        self.ctx.tier = UserTier.FREE
+        set_user_id("local_user")
+        console.print("[green]Logged out.[/green]")
 
     # --- Utility Tool Commands ---
 
@@ -857,8 +933,9 @@ class CLIAgent:
         return True
 
     def _get_organic_memory(self) -> OrganicMemory:
-        conn = get_project_db(self.ctx.project_dir).connect()
-        return OrganicMemory(self.ctx.project_dir, settings.openai_api_key, MemoryStore(conn))
+        if not self.ctx.project_dir: return None
+        db_path = os.path.join(self.ctx.project_dir, "project.sqlite3")
+        return OrganicMemory(self.ctx.project_dir, settings.openai_api_key, MemoryStore(db_path))
 
     def _sync_knowledge(self, rag: ProjectRAG, store: MemoryStore):
         """Sync global knowledge files if changed."""

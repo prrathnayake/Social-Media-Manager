@@ -18,6 +18,7 @@ from app.db import get_project_db
 from memory.core import MemoryStore
 from app.rag import ProjectRAG
 from app.llms import LLMs
+from app.processors import ControlDecision
 
 class TestGraphIntegration(unittest.TestCase):
     def setUp(self):
@@ -42,7 +43,8 @@ class TestGraphIntegration(unittest.TestCase):
         # Setup Mock LLMs
         self.mock_chat = MagicMock()
         self.mock_utility = MagicMock()
-        self.llms = LLMs(chat=self.mock_chat, utility=self.mock_utility)
+        # Map chat->t1, utility->t0. T2->chat (mock)
+        self.llms = LLMs(t0=self.mock_utility, t1=self.mock_chat, t2=self.mock_chat)
         
         # Patch ScopeGuardian to always allow
         self.scope_patcher = patch('app.scope.ScopeGuardian')
@@ -56,8 +58,17 @@ class TestGraphIntegration(unittest.TestCase):
             shutil.rmtree(self.test_dir)
         except OSError: pass
 
-    def test_simple_turn_execution(self):
+    @patch('app.processors.ControlDecision')
+    def test_simple_turn_execution(self, MockController):
         """Test a simple user query -> answer flow without tools."""
+        
+        # Setup Controller Mock to route to execution
+        mock_controller_instance = MockController.return_value
+        mock_controller_instance.run.return_value = {
+            "next_node": "build_prompt", 
+            "execution_mode": "EXECUTE",
+            "approval_required": False
+        }
         
         # Mock LLM response
         self.mock_chat.bind_tools.return_value.invoke.return_value = AIMessage(content="Hello world")
@@ -102,8 +113,17 @@ class TestGraphIntegration(unittest.TestCase):
         self.assertEqual(msgs[1][0], "assistant")
         self.assertEqual(msgs[1][1], "Hello world")
 
-    def test_tool_loop_execution(self):
+    @patch('app.processors.ControlDecision')
+    def test_tool_loop_execution(self, MockController):
         """Test a flow where the LLM calls a tool (calc) and then answers."""
+        
+        # Setup Controller Mock to route to execution
+        mock_controller_instance = MockController.return_value
+        mock_controller_instance.run.return_value = {
+            "next_node": "build_prompt", 
+            "execution_mode": "EXECUTE",
+            "approval_required": False
+        }
         
         # Mock LLM behavior for loop
         # 1st call: Returns tool call

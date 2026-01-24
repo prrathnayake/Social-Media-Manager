@@ -7,7 +7,8 @@ $targets = @(
     ".pytest_cache",
     "logs",
     "data",
-    "memory",
+    "memory_faiss",
+    "chats",
     "build",
     "dist"
 )

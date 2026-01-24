@@ -11,8 +11,10 @@ import json
 class TestKnowledgePromotion(unittest.TestCase):
     
     def setUp(self):
-        self.mock_llm = MagicMock()
-        self.rater = MemoryRater(self.mock_llm)
+        self.mock_llms = MagicMock()
+        # MemoryRater uses llms.t0
+        self.rater = MemoryRater(self.mock_llms)
+        self.mock_llm = self.mock_llms.t0 # Convenience alias for configuring return values
         
     def test_rater_promotes_rag_knowledge(self):
         """Verify rater extracts info from RAG context with source='rag'"""

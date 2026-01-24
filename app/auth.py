@@ -131,3 +131,24 @@ class AuthManager:
             return False
         finally:
             conn.close()
+
+from functools import wraps
+from app.context import get_user_id
+
+class AuthenticationError(Exception):
+    """Raised when authentication is required but missing."""
+    pass
+
+def requires_auth(func):
+    """
+    Decorator to enforce authentication.
+    Checks if a valid user_id is present in the context.
+    """
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        user_id = get_user_id()
+        if not user_id:
+            raise AuthenticationError("This operation requires authentication. Please logging in.")
+        # Could verify against DB here if paranoid, but context implies verified session.
+        return func(*args, **kwargs)
+    return wrapper

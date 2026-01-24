@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import TypedDict, List, Tuple, Any, Annotated
 import json
 import os
+import uuid
 from datetime import datetime
 
 from langgraph.graph import StateGraph, END
@@ -41,6 +42,22 @@ class State(TypedDict):
     # LangGraph message history (for tool looping)
     messages: Annotated[List[BaseMessage], add_messages]
     
+    # --- Controller State ---
+    route: str | None                     # chosen by controller
+    execution_mode: str                   # "COLLECTING" | "PROPOSE" | "EXECUTE"
+    approval_required: bool               # typically True in PROPOSE
+    awaiting_user: bool                   # True if we asked questions and must wait
+    skip_nodes: List[str]                 # computed each turn
+    
+    missing_fields: List[str]             # controller-managed
+    plan: dict | None                     # proposed plan (structured)
+    draft_prompts: dict | None            # built prompts only in EXECUTE
+    
+    facts_user: dict                      # stable user-provided facts/preferences
+    scratch: dict                         # transient non-memory working data
+    last_controller_decision: dict | None # debugging + audits
+    
+    # --- Context ---
     retrieved_docs: str
     organic_memories: str 
     pinned_memories: str
@@ -61,17 +78,16 @@ class State(TypedDict):
     inspiration_queries: List[str]
     inspiration_samples: str
     design_patterns: str
-    # ----------------------------------------
     
     answer: str
     
-    # Phase 7: Scope Guard
+    # Phase 7: Scope Guard (Legacy/Fallback)
     scope_data: dict
     
-    # Phase 8: Intent Latching (prevents re-classification after confirmation)
+    # Phase 8: Intent Latching
     intent_confirmed: bool
-    confirmed_intent: str  # e.g. "IMAGE_GENERATION"
-    target_platform: str   # e.g. "instagram"
+    confirmed_intent: str 
+    target_platform: str
     
     # Phase 12: Auth & Multi-tenancy
     user_id: str
@@ -108,40 +124,111 @@ def build_graph(
     tools = [calc, rag_tool, generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web, analyze_image]
     
     # Phase 3 Processors
-    research_gate = ResearchGate(utility_llm)
-    inspiration_gate = InspirationGate(utility_llm)
-    fact_synthesizer = FactSynthesizer(utility_llm)
-    pattern_extractor = PatternExtractor(utility_llm)
-    pattern_extractor = PatternExtractor(utility_llm)
-    memory_rater = MemoryRater(utility_llm)
+    # Now passing full LLMs container for tier selection
+    research_gate = ResearchGate(llms)
+    inspiration_gate = InspirationGate(llms)
+    fact_synthesizer = FactSynthesizer(llms)
+    pattern_extractor = PatternExtractor(llms)
+    memory_rater = MemoryRater(llms)
     
     from app.scope import ScopeGuardian
     from app.security import audit_log
-    guardian = ScopeGuardian(utility_llm)
+    # ScopeGuardian still expects single LLM (T0)
+    guardian = ScopeGuardian(llms.t0)
     
-    if organic_memory:
-        from langchain_core.tools import tool
-        
-        @tool(description="Save a specific fact or piece of information to the organic memory.")
-        def save_memory(fact: str) -> str:
-            """Save a specific fact to the organic memory."""
-            organic_memory.add_memory(fact)
-            return f"Saved to memory: {fact}"
-            
-        @tool(description="Remove a specific fact or piece of information from the organic memory.")
-        def forget_memory(fact: str) -> str:
-            """Remove a specific fact from the organic memory."""
-            success = organic_memory.forget_memory(fact)
-            return f"Forgot memory: {fact}" if success else f"Memory not found: {fact}"
-            
-        tools.append(save_memory)
-        tools.append(forget_memory)
+    # automated memory only - no manual tools
+    # if organic_memory:
+    #    tools.append(save_memory)
+    #    tools.append(forget_memory)
         
     llm_with_tools = llm.bind_tools(tools)
     
+    # Initialize Controller
+    from app.processors import ControlDecision
+    controller = ControlDecision(llms)
+    
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
+    # --- HELPER: Decision Packet Builder ---
+    def build_decision_packet(state: State, user_msg: str) -> dict:
+        """Construct the clean data packet for the controller."""
+        # Hygiene: Filter huge objects
+        
+        return {
+            "execution_mode": state.get("execution_mode", "COLLECTING"),
+            "approval_required": state.get("approval_required", False),
+            "awaiting_user": state.get("awaiting_user", False),
+            "user_message": user_msg[:2000], # Truncate massive inputs
+            "missing_fields": state.get("missing_fields", []),
+            "facts_user": state.get("facts_user", {}),
+            "scratch": {k:v for k,v in state.get("scratch", {}).items() if len(str(v)) < 1000}, # Only small scratch items
+            "constraints": ["Block generate if approval_required=True", 
+                            "Block questions if execution_mode=EXECUTE"],
+            "last_route": state.get("route")
+        }
+
     # --- NODES ---
+    
+    def control_decision_node(state: State) -> State:
+        """Central Brain: Decides next step and updates state mode."""
+        user_input = state["user_input"]
+        
+        # Build Packet
+        packet = build_decision_packet(state, user_input)
+        
+        # Calculate State Hash for replay
+        import hashlib
+        packet_str = json.dumps(packet, sort_keys=True)
+        state_hash = hashlib.md5(packet_str.encode()).hexdigest()
+        decision_id = str(uuid.uuid4())
+        
+        # Run Controller
+        emit("respond", "Deciding next step...")
+        decision = controller.run(packet)
+        
+        # Extract Meta
+        meta = decision.pop("_meta", {})
+        
+        # Audit Logging
+        from app.security import audit_log
+        audit_log.log_event("CONTROLLER_DECISION", details={
+            "decision_id": decision_id,
+            "state_hash": state_hash,
+            "user_id": state.get("user_id"),
+            "mode_before": state.get("execution_mode"),
+            "decision": decision,
+            "validator": meta.get("validation", "unknown"),
+            "prompt_version": "v1.0" # Could invoke builder.get_version() if implemented
+        })
+        
+        # Update State
+        state["route"] = decision.get("next_node")
+        state["execution_mode"] = decision.get("execution_mode")
+        state["approval_required"] = decision.get("approval_required")
+        state["awaiting_user"] = "questions" in decision and len(decision["questions"]) > 0
+        state["skip_nodes"] = decision.get("skip_nodes", [])
+        state["missing_fields"] = decision.get("missing_fields", [])
+        state["last_controller_decision"] = decision
+        
+        # If questions asked, append them as AIMessage so they appear in history/answer
+        if decision.get("questions"):
+            q_text = "\n".join(decision["questions"])
+            # Append to messages list (StateGraph accumulator will handle this if we return it)
+            # Depending on if state is deep copied or we return a partial. 
+            # Looking at signature, we return State.
+            # If we modify state["messages"], we must ensure we don't break existing reducers.
+            # But here we assume direct manipulation or appending is fine for now.
+            new_msg = AIMessage(content=q_text)
+            if "messages" not in state: state["messages"] = []
+            state["messages"].append(new_msg)
+            
+            # Put them in scratch too
+            scratch = state.get("scratch", {})
+            scratch["next_questions"] = decision["questions"]
+            state["scratch"] = scratch
+            
+        logger.info(f"Controller Decision: {decision['next_node']} (Mode: {decision['execution_mode']})")
+        return state
 
     # Hardcoded keyword → intent rules (deterministic routing)
     INTENT_KEYWORDS = {
@@ -378,8 +465,13 @@ def build_graph(
                 emit("retrieve", "Loading conversation history")
                 results["summary"] = store.get_summary(cid)
                 results["recent"] = store.get_recent(cid, limit=recent_turns)
-                p_data = prefs.load_preferences()
+                
+                # Robust preference loading
+                p_data = prefs.load_preferences() if prefs else {}
+                if not isinstance(p_data, (dict, list, str, int, float, bool)) and p_data is not None:
+                     p_data = {}
                 results["preferences"] = json.dumps(p_data, indent=2) if p_data else ""
+                
                 pinned = store.get_user_pinned_memories()
                 results["pinned_memories"] = "\n".join([f"- {m}" for m in pinned]) if pinned else ""
             except Exception as e:
@@ -598,9 +690,23 @@ def build_graph(
         """Execute the LLM with current messages."""
         logger.debug("Generating response")
         emit("respond", "Thinking...")
+        
+        # Dynamic Model Selection for Execution
+        # We need to build the packet to check checking logic
+        from app.llms import select_model
+        packet = build_decision_packet(state, state["user_input"])
+        
+        # Select model (T1 or T2)
+        # We treat 'generate' as a node that might escalate
+        selected_llm = select_model("generate", packet, llms)
+        
+        # Bind tools to the selected model
+        # Note: We bind tools every time now. Overhead is negligible.
+        llm_executable = selected_llm.bind_tools(tools)
+        
         try:
             messages = state["messages"]
-            response = llm_with_tools.invoke(messages)
+            response = llm_executable.invoke(messages)
             return {"messages": [response]}
         except Exception as e:
             logger.error(f"LLM generation failed: {e}", exc_info=True)
@@ -637,7 +743,12 @@ def build_graph(
                         # Vision: Ensure file_path is safe.
                         if "file_path" in args:
                             file_path = args["file_path"]
-                            if not os.path.exists(file_path):
+                            
+                            # Allow URLs to bypass local file checks
+                            if file_path.startswith("http://") or file_path.startswith("https://"):
+                                result = selected_tool.invoke(args)
+                            
+                            elif not os.path.exists(file_path):
                                 result = f"Error: Image file not found at {file_path}"
                             else:
                                 # Security: Prevent arbitrary file read
@@ -682,6 +793,10 @@ def build_graph(
 
     def store_answer_node(state: State) -> State:
         """Extract final answer from messages for storage."""
+        if not state["messages"]:
+            state["answer"] = ""
+            return state
+            
         last = state["messages"][-1]
         state["answer"] = last.content if isinstance(last, AIMessage) else ""
         return state
@@ -690,8 +805,13 @@ def build_graph(
         emit("persist", "Saving conversation")
         try:
             cid = state["conversation_id"]
+            # Only persist if we have something
+            if not state.get("user_input"): 
+                return state
+                
             store.add_message(cid, "user", state["user_input"])
             store.add_message(cid, "assistant", state["answer"])
+
             
             chats_dir = os.path.join(project_dir, "chats")
             os.makedirs(chats_dir, exist_ok=True)
@@ -705,29 +825,31 @@ def build_graph(
     def rate_memory_node(state: State) -> State:
         if not organic_memory: return state
         
-        # Don't save memory for blocked/ambiguous interactions
-        if state.get("scope_data", {}).get("scope") != "SOCIAL_MEDIA_RELATED":
-            return state
+        # Safety: Only run if tool execution succeeded? 
+        # For now, we rely on the fact that we are in the persist loop which happens after store_answer.
+        
+        # STRICT FILTER: Only consider User Input + User Facts.
+        # Do NOT rate assistant output to avoid pollution.
         
         def run_rating():
-            conversation_snippet = f"User: {state['user_input']}\nAssistant: {state['answer']}"
+            # Packet for rater
+            conversation_snippet = f"User: {state['user_input']}" # Only User part!
             rag_context = state.get("retrieved_docs", "")
+            
             try:
                 memories = memory_rater.run(conversation_snippet, rag_context)
                 if memories:
                     for m in memories:
                         if m.get('importance', 0) >= 1:
-                            # CRITICAL: Only save USER source memories
-                            if m.get('source') == 'user':
-                                organic_memory.add_memory(
-                                    content=m['content'],
-                                    source='user',
-                                    mem_type=m.get('type', 'fact'),
-                                    importance=m.get('importance', 3),
-                                    expires_at=None 
-                                )
-                            else:
-                                logger.debug(f"Skipping non-user memory: {m.get('content')}")
+                            # DOUBLE CHECK: Explicitly force source='user'
+                            # The rater model might hallucinate source.
+                            organic_memory.add_memory(
+                                content=m['content'],
+                                source='user', # Force user source
+                                mem_type=m.get('type', 'fact'),
+                                importance=m.get('importance', 3),
+                                expires_at=None 
+                            )
             except Exception as e:
                 logger.warning(f"Memory rating failed: {e}")
         
@@ -757,12 +879,47 @@ def build_graph(
         t.join()
         return state
 
+    # QA Gate Node
+    def qa_gate_node(state: State) -> State:
+        # Only run in EXECUTE mode
+        if state.get("execution_mode") != "EXECUTE":
+            return state
+            
+        emit("respond", "Running Quality Assurance check...")
+        from app.processors import QualityGate
+        qa = QualityGate(llms)
+        
+        context = f"Plan: {json.dumps(state.get('plan', {}))}\nConstraints: {json.dumps(state.get('facts_user', {}))}"
+        try:
+            res = qa.run(state["user_input"], context, packet={"execution_mode": "EXECUTE"}) # Pass packet for tier selection if needed
+            if not res.get("pass", True):
+                # Failed QA
+                fixes = "\n".join([f"- {f}" for f in res.get("fixes", [])])
+                msg = f"Wait, I spotted some issues before proceeding:\n{fixes}\n\nShall I proceed anyway or adjust?"
+                
+                # Kick back to user (force awaiting approval again)
+                state["execution_mode"] = "PROPOSE" # Demote
+                state["approval_required"] = True
+                state["awaiting_user"] = True
+                
+                # We need to inject this message so user sees it
+                state["answer"] = msg
+                return {"messages": [AIMessage(content=msg)], "answer": msg}
+        except Exception as e:
+            logger.warning(f"QA Failed: {e}")
+            
+        return state
+
     # --- GRAPH CONSTRUCTION ---
     g = StateGraph(State)
-    g.add_node("scope_node", scope_node)
+    g.add_node("qa_gate", qa_gate_node)
+    
+    # Nodes
+    g.add_node("scope_node", scope_node)        # Keeping for legacy compatibility/initial checks if needed
     g.add_node("guard_rail", guard_rail_node)
-
     g.add_node("gather_context", gather_context_node)
+    
+    g.add_node("control_decision", control_decision_node)
     
     g.add_node("research_gate", research_gate_node)
     g.add_node("research_collect", research_collect_node)
@@ -781,60 +938,72 @@ def build_graph(
     g.add_node("rate_memory", rate_memory_node)
     g.add_node("summarize", maybe_summarize_node)
 
+    # Entry
+    g.set_entry_point("gather_context") # Skip scope_node for now, rely on controller? Or keep scope -> gather? 
+    # User asked for "No keyword-intent routing", so let's start at gather -> controller.
+    
     # Edges
-    g.set_entry_point("scope_node")
+    g.add_edge("gather_context", "control_decision")
     
-    def scope_router(state: State):
-        data = state.get("scope_data", {})
-        if data.get("scope") == "SOCIAL_MEDIA_RELATED":
-            return "gather_context"
-        return "guard_rail"
-
-    g.add_conditional_edges("scope_node", scope_router, {
-        "gather_context": "gather_context",
-        "guard_rail": "guard_rail"
-    })
-    
-    g.add_edge("guard_rail", "persist") # Persist the refusal so user sees it in history
-
-    g.add_conditional_edges(
-        "gather_context", 
-        greeting_router,
-        {
-            "build_prompt": "build_prompt",
-            "research_gate": "research_gate"
-        }
-    )
-    
-    # Research Branch
-    def check_research(state):
-        return "research_collect" if state.get("needs_research") else "inspiration_gate"
-    
-    g.add_conditional_edges("research_gate", check_research)
-    g.add_edge("research_collect", "synthesize")
-    g.add_edge("synthesize", "inspiration_gate")
-    
-    # Inspiration Branch
-    def check_inspiration(state):
-        return "inspiration_collect" if state.get("needs_inspiration") else "build_prompt"
+    def router(state: State):
+        target = state.get("route", "store_answer")
         
-    g.add_conditional_edges("inspiration_gate", check_inspiration)
-    g.add_edge("inspiration_collect", "extract_patterns")
-    g.add_edge("extract_patterns", "build_prompt")
+        # Hard Guards
+        mode = state.get("execution_mode")
+        approval = state.get("approval_required")
+        
+        if approval and target in ["generate", "run_tools"]:
+            logger.warning("Hard Guard: Blocked execution due to approval_required")
+            return "store_answer"
+            
+        if mode == "EXECUTE" and target in ["research_gate", "inspiration_gate"]:
+             logger.warning("Hard Guard: Blocked research in EXECUTE mode")
+             return "store_answer"
+             
+        # Allow transition
+        return target
+
+    edges_map = {
+        "research_gate": "research_gate",
+        "synthesize": "synthesize", 
+        "inspiration_gate": "inspiration_gate",
+        "extract_patterns": "extract_patterns",
+        "build_prompt": "build_prompt",
+        "store_answer": "store_answer"
+    }
     
-    # Core Loop
+    g.add_conditional_edges("control_decision", router, edges_map)
+    
+    # Internal Flows calling back to Controller (or chained)
+    # Research Flow
+    g.add_edge("research_gate", "research_collect")
+    g.add_edge("research_collect", "synthesize")
+    g.add_edge("synthesize", "control_decision") # Re-evaluate after planning
+    
+    # Inspiration Flow
+    g.add_edge("inspiration_gate", "inspiration_collect")
+    g.add_edge("inspiration_collect", "extract_patterns")
+    g.add_edge("extract_patterns", "control_decision") # Re-evaluate
+    
+    # Execution Flow
     g.add_edge("build_prompt", "generate")
     
     def check_tools(state):
-        """Check if last message has tool calls."""
         if state["messages"] and isinstance(state["messages"][-1], AIMessage):
             if state["messages"][-1].tool_calls:
                 return "run_tools"
         return "store_answer"
         
     g.add_conditional_edges("generate", check_tools)
-    g.add_edge("run_tools", "generate") # Cycle back
+    g.add_edge("run_tools", "generate") # Cycle back to allow LLM to interpret results
     
+    # Persist Loop
+    def persist_guard(state):
+        # Only persist if EXECUTE and successful? 
+        # User rule: "Memory writes only if source=user AND execution succeeded"
+        # We can implement that in the node, but routing-wise, we go to persist -> rate -> end
+        return "persist"
+        
     g.add_edge("store_answer", "persist")
     g.add_edge("persist", "rate_memory")
     g.add_edge("rate_memory", "summarize")

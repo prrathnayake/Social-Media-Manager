@@ -1,2 +1,3 @@
-from .core import MemoryStore
-from .preferences import PreferencesManager
+"""
+Memory package for managing conversation history, preferences, and long-term storage.
+"""
