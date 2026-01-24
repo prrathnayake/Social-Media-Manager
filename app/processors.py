@@ -240,27 +240,36 @@ class ControlDecision(BaseProcessor):
         node = data["next_node"]
         appr = data["approval_required"]
         
-        # Rule: EXECUTE mode cannot ask questions (wait, actually it can if clarification needed mid-tool? 
-        # No, user said 'block all question-asking' in EXECUTE)
+        # Rule: EXECUTE mode cannot ask questions
         if mode == "EXECUTE" and data.get("questions"):
             return False
             
         # Rule: If approval_required, block generate/run_tools
         if appr and node in ["generate", "run_tools"]:
             return False
+        
+        # Rule: Prevent research loop - if research was already done, block research_gate
+        if packet.get("research_done") and node == "research_gate":
+            logger.warning("Validation: Blocking research_gate - research already done")
+            return False
+            
+        # Rule: Prevent research loop - if research_attempts >= 1, block research_gate
+        if packet.get("research_attempts", 0) >= 1 and node == "research_gate":
+            logger.warning("Validation: Blocking research_gate - max attempts reached")
+            return False
             
         return True
 
     def _fallback_decision(self, packet: Dict, reason: str = "") -> Dict:
-        """Safe default: Ask user for help or just store answer."""
+        """Safe default: Route to build_prompt for response generation."""
         logger.warning(f"Controller fallback triggered: {reason}")
         return {
-            "next_node": "store_answer",
+            "next_node": "build_prompt",  # Generate a response instead of empty store_answer
             "execution_mode": packet.get("execution_mode", "COLLECTING"),
-            "approval_required": True,
-            "awaiting_user": True,
-            "skip_nodes": [],
-            "questions": ["I encountered an internal decision error. How should I proceed?"],
+            "approval_required": False,
+            "awaiting_user": False,
+            "skip_nodes": ["research_gate", "inspiration_gate", "synthesize", "extract_patterns"],
+            "questions": [],
             "missing_fields": [],
             "reason": f"Fallback: {reason}"
         }

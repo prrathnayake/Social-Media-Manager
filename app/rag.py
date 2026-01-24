@@ -243,3 +243,88 @@ class ProjectRAG:
             logger.error(f"Failed to search RAG index: {e}", exc_info=True)
             raise
 
+
+class GlobalRAG(ProjectRAG):
+    """
+    Global RAG system for the 'knowledge/' directory at project root.
+    Shared across all projects.
+    """
+    def __init__(self, openai_api_key: str):
+        # Root dir is 2 levels up from app/rag.py?
+        # app/rag.py -> app/ -> root/
+        root_dir = os.path.dirname(os.path.dirname(__file__))
+        self.knowledge_dir = os.path.join(root_dir, "knowledge")
+        self.index_dir = os.path.join(root_dir, "rag_faiss_global")
+        self.openai_api_key = openai_api_key
+        self._embeddings = None
+        
+        # Ensure knowledge dir exists
+        if not os.path.exists(self.knowledge_dir):
+            os.makedirs(self.knowledge_dir, exist_ok=True)
+            
+        logger.info(f"Initializing GlobalRAG for: {self.knowledge_dir}")
+        
+    def ingest_knowledge_files(self) -> int:
+        """Scan knowledge/ folder and ingest new/modified files."""
+        import json
+        
+        supported_exts = {".txt", ".md", ".pdf"}
+        total_chunks = 0
+        
+        # Load manifest
+        manifest_path = os.path.join(self.index_dir, "manifest.json")
+        manifest = {}
+        if os.path.exists(manifest_path):
+            try:
+                with open(manifest_path, "r") as f:
+                    manifest = json.load(f)
+            except Exception:
+                logger.warning("Failed to load global knowledge manifest, starting fresh.")
+        
+        new_manifest = manifest.copy()
+        
+        # Walk directory
+        for root, _, files in os.walk(self.knowledge_dir):
+            for file in files:
+                ext = os.path.splitext(file)[1].lower()
+                if ext not in supported_exts:
+                    continue
+                    
+                path = os.path.join(root, file)
+                try:
+                    mtime = os.path.getmtime(path)
+                    file_id = f"global:{file}"
+                    
+                    # Skip if already ingested and not modified
+                    if file_id in manifest and manifest[file_id] == mtime:
+                        continue
+                        
+                    content = ""
+                    if ext == ".pdf":
+                        from pypdf import PdfReader
+                        reader = PdfReader(path)
+                        content = "\n".join([page.extract_text() for page in reader.pages if page.extract_text()])
+                    else:
+                        with open(path, "rb") as f:
+                            raw = f.read()
+                        try:
+                            content = raw.decode("utf-8")
+                        except UnicodeDecodeError:
+                            content = raw.decode("latin-1", errors="ignore")
+                            
+                    if content:
+                        # Ingest
+                        n = self.ingest_texts([content], source=file_id)
+                        total_chunks += n
+                        new_manifest[file_id] = mtime
+                        logger.info(f"Ingested global file: {file}")
+                except Exception as e:
+                    logger.error(f"Failed to ingest global file {file}: {e}")
+        
+        # Save manifest
+        if total_chunks > 0:
+            os.makedirs(self.index_dir, exist_ok=True)
+            with open(manifest_path, "w") as f:
+                json.dump(new_manifest, f)
+                    
+        return total_chunks

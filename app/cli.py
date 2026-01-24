@@ -409,8 +409,16 @@ class CLIAgent:
                 reader = PdfReader(path)
                 content = "\n".join([page.extract_text() for page in reader.pages])
             else:
-                with open(path, "r", encoding="utf-8") as f:
-                    content = f.read()
+                # Resilient text file reading with encoding fallback
+                with open(path, "rb") as f:
+                    raw = f.read()
+                try:
+                    content = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    try:
+                        content = raw.decode("utf-16")
+                    except UnicodeDecodeError:
+                        content = raw.decode("latin-1", errors="ignore")
             
             rag = ProjectRAG(self.ctx.project_dir, settings.openai_api_key)
             n = rag.ingest_texts([content], source=f"file:{os.path.basename(path)}")

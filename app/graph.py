@@ -92,6 +92,10 @@ class State(TypedDict):
     # Phase 12: Auth & Multi-tenancy
     user_id: str
     user_tier: str
+    
+    # Research loop prevention
+    research_done: bool
+    research_attempts: int
 
 
 def build_graph(
@@ -496,6 +500,10 @@ def build_graph(
 
     def research_gate_node(state: State) -> State:
         emit("respond", "Checking if research is needed...")
+        
+        # Increment research attempts counter
+        state["research_attempts"] = state.get("research_attempts", 0) + 1
+        
         try:
             context = f"Project: {project_dir}\nSummary: {state.get('summary', '')}"
             result = research_gate.run(state["user_input"], context)
@@ -505,6 +513,9 @@ def build_graph(
         except Exception as e:
             logger.error(f"Research Gate failed: {e}", exc_info=True)
             state["needs_research"] = False
+        
+        # Mark research as done after this attempt
+        state["research_done"] = True
         return state
 
     def research_collect_node(state: State) -> State:

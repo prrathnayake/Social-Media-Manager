@@ -65,16 +65,31 @@ class TestSecurityCritical(unittest.TestCase):
     @patch("app.graph.LLMs")
     @patch("app.prompt_compiler.builder")
     @patch("app.scope.ScopeGuardian") 
-    def test_rag_safety_tags(self, mock_guardian, mock_builder, MockLLMs, MockStore, MockRAG):
+    @patch("app.llms.select_model")
+    def test_rag_safety_tags(self, mock_select_model, mock_guardian, mock_builder, MockLLMs, MockStore, MockRAG):
         # Setup Scope to ALLOW
         mock_guardian_instance = mock_guardian.return_value
         mock_guardian_instance.classify.return_value = {"scope": "SOCIAL_MEDIA_RELATED"}
         
-        # Setup LLM to return valid message
+        # Setup LLM mocks
         from langchain_core.messages import AIMessage
         mock_llms_instance = MockLLMs.return_value
-        mock_llms_instance.chat.bind_tools.return_value.invoke.return_value = AIMessage(content="Optimized.")
-        mock_llms_instance.utility.invoke.return_value = AIMessage(content="{}")
+        
+        # Configure utility for Controller
+        utility_response = AIMessage(content='{"next_node": "build_prompt", "execution_mode": "EXECUTE", "approval_required": false}')
+        mock_llms_instance.utility.invoke.return_value = utility_response
+        
+        # Configure chat/t0 for Generate
+        chat_response = AIMessage(content="Optimized.")
+        mock_llms_instance.chat.bind_tools.return_value.invoke.return_value = chat_response
+        mock_llms_instance.chat.invoke.return_value = chat_response
+        mock_llms_instance.t0 = mock_llms_instance.chat
+        
+        # Ensure select_model returns the right mocks
+        def side_effect(task, packet, llms):
+            if task == "control_decision": return mock_llms_instance.utility
+            return mock_llms_instance.chat
+        mock_select_model.side_effect = side_effect
 
         # Setup Graph to return RAG results
         mock_rag = MockRAG.return_value

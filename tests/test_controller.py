@@ -40,5 +40,5 @@ def test_validate_decision_approval_guard(controller):
 def test_fallback_structure(controller):
     packet = {"execution_mode": "EXECUTE"}
     fb = controller._fallback_decision(packet, "reason")
-    assert fb["next_node"] == "store_answer"
-    assert fb["approval_required"] == True # Fail safe
+    assert fb["next_node"] == "build_prompt"  # Now routes to build_prompt for response generation
+    assert fb["approval_required"] == False  # No approval needed for fallback response
