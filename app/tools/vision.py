@@ -24,30 +24,38 @@ def analyze_image(file_path: str, query: str = "Describe this image in detail.")
         query: Specific question or instruction for analysis.
     """
     is_url = file_path.startswith("http://") or file_path.startswith("https://")
+    final_path = file_path
 
     if not is_url:
-        if not os.path.exists(file_path):
-            return f"Error: Image file not found at {file_path}"
-    
         # Security: Prevent arbitrary file read
         from app.security import safe_join
-        try:
-            # Validate that file_path is within allowable data directories
-            # We allow data_dir (projects)
-            safe_join(settings.data_dir, file_path)
-        except ValueError:
-             return f"Security Error: Access denied to {file_path}. File must be in project data."
+        safe_path = None
         
+        # Try primary data directory (projects)
+        try:
+            safe_path = safe_join(settings.data_dir, file_path)
+        except ValueError:
+            # Try assets directory (global assets)
+            try:
+                safe_path = safe_join(settings.assets_dir, file_path)
+            except ValueError:
+                return f"Security Error: Access denied to {file_path}. File must be in project data or assets."
+        
+        if not os.path.exists(safe_path):
+             return f"Error: Image file not found at {safe_path}"
+             
+        final_path = safe_path
+
     try:
         # Prepare content based on type
         if is_url:
              image_content = {
                 "type": "image_url",
-                "image_url": {"url": file_path}
+                "image_url": {"url": final_path}
             }
         else:
             # 1. Encode image
-            base64_image = encode_image(file_path)
+            base64_image = encode_image(final_path)
             image_content = {
                 "type": "image_url",
                 "image_url": {

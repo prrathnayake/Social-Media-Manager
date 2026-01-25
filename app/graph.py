@@ -98,6 +98,49 @@ class State(TypedDict):
     research_attempts: int
 
 
+# --- ROUTING LOGIC ---
+
+def router(state: State):
+    target = state.get("route", "store_answer")
+    
+    mode = state.get("execution_mode")
+    approval = state.get("approval_required")
+    skip_nodes = state.get("skip_nodes", [])
+    
+    # --- STRICT EXECUTION PIPELINE ---
+    # If in EXECUTE mode, WE FORCE THE PIPELINE.
+    if mode == "EXECUTE" or state.get("intent_confirmed"):
+            if target not in ["build_prompt", "generate", "run_tools", "persist", "rate_memory"]:
+                logger.info(f"Router: Forcing build_prompt in EXECUTE mode (target was {target})")
+                return "build_prompt"
+                
+    # --- SKIP NODE HANDLING ---
+    if target in skip_nodes:
+        logger.info(f"Router: Target {target} skipped.")
+        if target == "research_gate":
+                return "inspiration_gate"
+        elif target == "inspiration_gate":
+                return "control_decision"
+        elif target == "synthesize":
+                return "control_decision"
+        return "control_decision"
+
+    # --- HARD GUARDS ---
+    if approval and target in ["generate", "run_tools"]:
+        logger.warning("Hard Guard: Blocked execution due to approval_required")
+        return "store_answer"
+        
+    return target
+
+edges_map = {
+    "research_gate": "research_gate",
+    "synthesize": "synthesize", 
+    "inspiration_gate": "inspiration_gate",
+    "extract_patterns": "extract_patterns",
+    "build_prompt": "build_prompt",
+    "store_answer": "store_answer"
+}
+
 def build_graph(
     llms: LLMs,
     store: MemoryStore, 
@@ -168,7 +211,9 @@ def build_graph(
             "scratch": {k:v for k,v in state.get("scratch", {}).items() if len(str(v)) < 1000}, # Only small scratch items
             "constraints": ["Block generate if approval_required=True", 
                             "Block questions if execution_mode=EXECUTE"],
-            "last_route": state.get("route")
+            "last_route": state.get("route"),
+            "research_done": state.get("research_done", False),
+            "research_attempts": state.get("research_attempts", 0)
         }
 
     # --- NODES ---
@@ -569,6 +614,12 @@ def build_graph(
         return state
 
     def inspiration_gate_node(state: State) -> State:
+        # Loop Prevention: If already done, skip
+        if state.get("inspiration_done"):
+             logger.info("Inspiration gate skipped (already done)")
+             state["needs_inspiration"] = False
+             return state
+
         emit("respond", "Checking for design inspiration...")
         try:
             context = f"Summary: {state.get('summary', '')}"
@@ -579,6 +630,9 @@ def build_graph(
         except Exception as e:
             logger.warning(f"Inspiration gate failed: {e}")
             state["needs_inspiration"] = False
+            
+        # Latch: Mark as done so we don't loop back
+        state["inspiration_done"] = True
         return state
 
     def inspiration_collect_node(state: State) -> State:
@@ -631,6 +685,18 @@ def build_graph(
         """Construct the initial prompt messages."""
         logger.debug("Building prompt")
         
+        from app.usage import UsageGuard, UnitType, QuotaExceededError
+        from app.config import settings # Ensure settings is imported for project_dir
+        user_id = state.get("user_id", "cli_user")
+        project_dir = state.get("project_dir", settings.data_dir)
+
+        try:
+             guard = UsageGuard(project_dir, user_id)
+             # Check limit using CHAT_TURN as base unit for interaction
+             guard.check_limit(UnitType.CHAT_TURN)
+        except QuotaExceededError as e:
+             return {"messages": [AIMessage(content=f"Error: {e}")]}
+
         brief_data = state.get("image_brief", {}) or {
             "subject": None, "action": None, "scene": None, "style": None,
             "aspect_ratio": "1:1", "lighting": "balanced", "camera": "standard",
@@ -700,6 +766,19 @@ def build_graph(
     def generate_node(state: State) -> State:
         """Execute the LLM with current messages."""
         logger.debug("Generating response")
+        
+        # Usage Check before Generation
+        from app.usage import UsageGuard, UnitType, QuotaExceededError
+        user_id = state.get("user_id", "cli_user")
+        project_dir = state.get("project_dir", settings.data_dir)
+        try:
+             # We check REQUEST limit here too to catch loops that skip build_prompt
+             # Note: This might double count if flow is linear, but safety first.
+             # Alternatively we could have a specific LLM_CALL unit.
+             UsageGuard(project_dir, user_id).check_limit(UnitType.CHAT_TURN)
+        except QuotaExceededError as e:
+             return {"messages": [AIMessage(content=f"Error: {e}")]}
+
         emit("respond", "Thinking...")
         
         # Dynamic Model Selection for Execution
@@ -723,8 +802,10 @@ def build_graph(
             logger.error(f"LLM generation failed: {e}", exc_info=True)
             return {"messages": [AIMessage(content="I encountered an error while processing your request.")]}
 
+    MAX_TOOL_STEPS = 5
+    
     def run_tools_node(state: State) -> State:
-        """Execute tools requested by the last message."""
+        """Execute selected tools."""
         last_message = state["messages"][-1]
         if not isinstance(last_message, AIMessage) or not last_message.tool_calls:
             return state
@@ -732,72 +813,94 @@ def build_graph(
         emit("tool", f"Executing {len(last_message.tool_calls)} tool(s)")
         tool_results = []
         
-        # Cache for tool outputs to prevent re-execution/contamination
-        # Key: tool_call_id, Value: result
-        execution_cache = {}
+        # Security & Usage checks
+        from app.security import safe_join
+        from app.usage import UsageGuard, UnitType, QuotaExceededError
+        from app.tool_policy import ToolPolicy
         
-        for call in last_message.tool_calls:
-            name = call["name"]
-            args = call.get("args", {})
-            call_id = call["id"]
+        # User ID/Tier from state or default
+        user_id = state.get("user_id", "cli_user")
+        user_tier = state.get("user_tier", "free")
+        project_dir = state.get("project_dir", settings.data_dir) # Should come from state
+        
+        execution_cache = {} # prevent duplicate execution in same turn
+
+        for tool_call in last_message.tool_calls: # Changed from `tool_calls` to `last_message.tool_calls` to match original
+            name = tool_call["name"]
+            args = tool_call["args"]
+            call_id = tool_call["id"]
             
-            # Check cache first
+            # Inject Usage/Context info for specific tools
+            if name == "schedule_post":
+                args["project_dir"] = project_dir
+            
+            # 1. Policy Check
+            if not ToolPolicy.allow(name, user_tier):
+                 result = f"Error: Tool '{name}' not allowed for tier '{user_tier}'."
+                 tool_results.append(ToolMessage(tool_call_id=call_id, content=str(result), name=name))
+                 continue
+
             if call_id in execution_cache:
-                result = execution_cache[call_id]
-            else:
-                result = None # Reset result
+                tool_results.append(ToolMessage(tool_call_id=call_id, content=str(execution_cache[call_id]), name=name))
+                continue
                 
-                try:
-                    # Direct tool lookup from our list to ensure we use the bound instances
-                    selected_tool = next((t for t in tools if t.name == name), None)
-                    if selected_tool:
-                        # Vision: Ensure file_path is safe.
-                        if "file_path" in args:
-                            file_path = args["file_path"]
-                            
-                            # Allow URLs to bypass local file checks
-                            if file_path.startswith("http://") or file_path.startswith("https://"):
-                                result = selected_tool.invoke(args)
-                            
-                            elif not os.path.exists(file_path):
-                                result = f"Error: Image file not found at {file_path}"
-                            else:
-                                # Security: Prevent arbitrary file read
-                                from app.security import safe_join
-                                try:
-                                    # Validate that file_path is within allowable data directories
-                                    # We allow data_dir (projects) or assets_dir (static assets)
-                                    # Using safe_join acts as a validator check
-                                    safe_join(settings.data_dir, file_path)
-                                except ValueError:
-                                    # Try assets dir backup
-                                    try:
-                                        safe_join(settings.assets_dir, file_path)
-                                    except ValueError:
-                                        result = f"Security Error: Access denied to {file_path}. File must be in project data."
-                                
-                                # Only proceed if no security error set result
-                                if result is None:
-                                    result = selected_tool.invoke(args)
-                        else:
-                            result = selected_tool.invoke(args)
-                    else:
-                        result = f"Error: Tool {name} not found."
-    
-                    # Special handling for brief updates
-                    if name == "update_image_brief" and isinstance(result, str) and result.startswith("BRIEF_UPDATE: "):
+            # 2. Global Path Security Check (Layer 1 Defense)
+            # If any tool accepts 'file_path', we enforce it exists within project or assets
+            if "file_path" in args:
+                file_path = args["file_path"]
+                is_url = file_path.startswith("http") or file_path.startswith("https://")
+                
+                if not is_url:
+                    safe_path = None
+                    try:
+                        # Try Project Data
+                        safe_path = safe_join(project_dir, file_path)
+                    except ValueError:
                         try:
-                            updates = json.loads(result.replace("BRIEF_UPDATE: ", ""))
-                            state["image_brief"].update(updates)
-                            result = "Brief updated successfully."
-                        except: pass
-                except Exception as e:
-                    logger.warning(f"Tool execution failed for {name}: {e}", exc_info=True)
-                    result = f"Error executing {name}: {str(e)}"
-                
-                # Cache result
-                execution_cache[call_id] = result
+                            # Try Global Assets
+                            safe_path = safe_join(settings.assets_dir, file_path)
+                        except ValueError:
+                            result = f"Security Error: Access denied to {file_path}. Must be in project data or assets."
+                            tool_results.append(ToolMessage(tool_call_id=call_id, content=str(result), name=name))
+                            continue
+                    
+                    # Update args with resolved safe path for the tool to use
+                    if safe_path:
+                        args["file_path"] = safe_path
             
+            # Execute
+            try:
+                selected_tool = next((t for t in tools if t.name == name), None)
+                if selected_tool:
+                    try:
+                        # 3. Usage Check (Tool invocation cost)
+                        # We assume the tool itself or a wrapper handles specific costs (like PDF extraction).
+                        # Here we can charge a base 'Action' cost.
+                        guard = UsageGuard(project_dir, user_id)
+                        guard.check_limit(UnitType.ACTION)
+                        
+                        result = selected_tool.invoke(args)
+                        
+                        guard.record_usage(UnitType.ACTION)
+                        
+                    except QuotaExceededError as e:
+                        result = f"Error: {str(e)}"
+                else:
+                    result = f"Error: Tool {name} not found."
+
+                # Special handling for brief updates
+                if name == "update_image_brief" and isinstance(result, str) and result.startswith("BRIEF_UPDATE: "):
+                    try:
+                        updates = json.loads(result.replace("BRIEF_UPDATE: ", ""))
+                        state["image_brief"].update(updates)
+                        result = "Brief updated successfully."
+                    except: pass
+
+            except Exception as e:
+                logger.warning(f"Tool execution failed for {name}: {e}", exc_info=True)
+                result = f"Error executing {name}: {str(e)}"
+            
+            execution_cache[call_id] = result
             tool_results.append(ToolMessage(tool_call_id=call_id, content=str(result), name=name))
             
         return {"messages": tool_results}
@@ -835,6 +938,11 @@ def build_graph(
     
     def rate_memory_node(state: State) -> State:
         if not organic_memory: return state
+        
+        # CRITICAL GATE: Only save memory after successful EXECUTION.
+        # This prevents pollution from collecting/proposing phases.
+        if state.get("execution_mode") != "EXECUTE":
+            return state
         
         # Safety: Only run if tool execution succeeded? 
         # For now, we rely on the fact that we are in the persist loop which happens after store_answer.
@@ -950,51 +1058,37 @@ def build_graph(
     g.add_node("summarize", maybe_summarize_node)
 
     # Entry
-    g.set_entry_point("gather_context") # Skip scope_node for now, rely on controller? Or keep scope -> gather? 
-    # User asked for "No keyword-intent routing", so let's start at gather -> controller.
+    g.set_entry_point("scope_node") # Restored ScopeGuardian entry point
     
+    # Scope Routing
+    def scope_router(state: State):
+        scope = state.get("scope_data", {}).get("scope", "OUT_OF_SCOPE")
+        # Allow SOCIAL_MEDIA_RELATED and AMBIGUOUS (to be clarified)
+        if scope in ["SOCIAL_MEDIA_RELATED", "AMBIGUOUS"]:
+            return "gather_context"
+        return "guard_rail"
+        
+    g.add_conditional_edges("scope_node", scope_router, {
+        "gather_context": "gather_context",
+        "guard_rail": "guard_rail"
+    })
+    g.add_edge("guard_rail", "store_answer") # End after refusal
+
     # Edges
     g.add_edge("gather_context", "control_decision")
     
-    def router(state: State):
-        target = state.get("route", "store_answer")
-        
-        # Hard Guards
-        mode = state.get("execution_mode")
-        approval = state.get("approval_required")
-        
-        if approval and target in ["generate", "run_tools"]:
-            logger.warning("Hard Guard: Blocked execution due to approval_required")
-            return "store_answer"
-            
-        if mode == "EXECUTE" and target in ["research_gate", "inspiration_gate"]:
-             logger.warning("Hard Guard: Blocked research in EXECUTE mode")
-             return "store_answer"
-             
-        # Allow transition
-        return target
 
-    edges_map = {
-        "research_gate": "research_gate",
-        "synthesize": "synthesize", 
-        "inspiration_gate": "inspiration_gate",
-        "extract_patterns": "extract_patterns",
-        "build_prompt": "build_prompt",
-        "store_answer": "store_answer"
-    }
     
     g.add_conditional_edges("control_decision", router, edges_map)
     
-    # Internal Flows calling back to Controller (or chained)
-    # Research Flow
+    # Internal Flows
     g.add_edge("research_gate", "research_collect")
     g.add_edge("research_collect", "synthesize")
-    g.add_edge("synthesize", "control_decision") # Re-evaluate after planning
+    g.add_edge("synthesize", "control_decision") 
     
-    # Inspiration Flow
     g.add_edge("inspiration_gate", "inspiration_collect")
     g.add_edge("inspiration_collect", "extract_patterns")
-    g.add_edge("extract_patterns", "control_decision") # Re-evaluate
+    g.add_edge("extract_patterns", "control_decision")
     
     # Execution Flow
     g.add_edge("build_prompt", "generate")
@@ -1003,10 +1097,23 @@ def build_graph(
         if state["messages"] and isinstance(state["messages"][-1], AIMessage):
             if state["messages"][-1].tool_calls:
                 return "run_tools"
-        return "store_answer"
+        # If no tools, run QA check before finishing
+        return "qa_gate"
         
-    g.add_conditional_edges("generate", check_tools)
-    g.add_edge("run_tools", "generate") # Cycle back to allow LLM to interpret results
+    g.add_conditional_edges("generate", check_tools, {
+        "run_tools": "run_tools",
+        "qa_gate": "qa_gate"
+    })
+    g.add_edge("run_tools", "generate") 
+    
+    # QA Routing
+    def qa_router(state):
+        # If QA fails, it sets approval_required=True and execution_mode=PROPOSE
+        if state.get("approval_required"):
+             return "store_answer" # Show user the issue and wait for confirmation
+        return "store_answer" # Pass -> Done
+        
+    g.add_conditional_edges("qa_gate", qa_router)
     
     # Persist Loop
     def persist_guard(state):

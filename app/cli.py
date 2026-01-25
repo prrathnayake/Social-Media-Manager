@@ -4,6 +4,7 @@ Handles user commands and orchestrates the agent workflow.
 """
 from __future__ import annotations
 import os
+import json
 import uuid
 import shutil
 import hashlib
@@ -909,6 +910,9 @@ class CLIAgent:
             )
             
             # Execute
+            state_path = os.path.join(self.ctx.project_dir, "chats", f"{self.ctx.conversation_id}_state.json")
+            
+            # Load existing state or init new
             state = {
                 "conversation_id": self.ctx.conversation_id,
                 "user_input": text,
@@ -917,12 +921,62 @@ class CLIAgent:
                 "summary": "",
                 "recent": [],
                 "answer": "",
-                # Auth context
                 "user_id": self.ctx.user_id,
-                "user_tier": self.ctx.tier.value
+                "user_tier": self.ctx.tier.value,
+                # Default flags
+                "execution_mode": "COLLECTING",
+                "approval_required": False,
+                "plan": {},
+                "skip_nodes": [],
+                "research_done": False,
+                "research_attempts": 0
             }
             
+            if os.path.exists(state_path):
+                try:
+                    with open(state_path, "r", encoding="utf-8") as f:
+                        saved = json.load(f)
+                        # Merge saved status into state (keep fresh user_input)
+                        state.update(saved)
+                        state["user_input"] = text  # Always update input
+                        
+                        # Handle specific overrides
+                        if text.lower().strip() == "confirm":
+                            if state.get("approval_required"):
+                                state["approval_required"] = False
+                                state["execution_mode"] = "EXECUTE"
+                                state["awaiting_user"] = False
+                                console.print("[green]Plan confirmed. Proceeding to execution...[/green]")
+                            else:
+                                console.print("[yellow]Nothing to confirm.[/yellow]")
+
+                        elif text.lower().strip() == "stop":
+                            # Reset execution state
+                            state["execution_mode"] = "COLLECTING"
+                            state["approval_required"] = False
+                            state["plan"] = {}
+                            console.print("[red]Execution stopped. Resetting to collecting mode.[/red]")
+                except Exception as e:
+                    logger.error(f"Failed to load state: {e}")
+            
             out = graph.invoke(state)
+            
+            # Persist State (excluding heavy objects if any, but our state is simple dicts/strings)
+            # Filter out non-serializable if needed (messages might be objects? No, TypedDict but LangGraph output dict uses objects?)
+            # Wait, LangGraph 'messages' are objects. We shouldn't persist them in JSON if they are complex.
+            # But we rely on MemoryStore for messages.
+            # So we can strip 'messages' from the JSON state we save.
+            
+            save_state = out.copy()
+            if "messages" in save_state:
+                del save_state["messages"] # Don't duplicate message storage
+            
+            try:
+                with open(state_path, "w", encoding="utf-8") as f:
+                    json.dump(save_state, f, indent=2, default=str)
+            except Exception as e:
+                logger.error(f"Failed to save state: {e}")
+
             console.print("\n[magenta]Assistant[/magenta]")
             console.print(out["answer"])
             

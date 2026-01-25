@@ -28,7 +28,10 @@ class Settings(BaseModel):
     """
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     kie_api_key: str = os.getenv("KIE_API_KEY", "")
+    kie_api_key: str = os.getenv("KIE_API_KEY", "")
     tavily_api_key: str = os.getenv("TAVILY_API_KEY", "")
+    serpapi_api_key: str = os.getenv("SERPAPI_API_KEY", "")
+    search_provider: str = os.getenv("SEARCH_PROVIDER", "tavily").lower()
     encryption_key: str = os.getenv("ENCRYPTION_KEY", "")
     model: str = os.getenv("OPENAI_MODEL", "gpt-4o")
     utility_model: str = os.getenv("OPENAI_UTILITY_MODEL", "gpt-4o-mini")
@@ -43,6 +46,7 @@ class Settings(BaseModel):
     
     # Tool settings
     max_tool_loops: int = int(os.getenv("MAX_TOOL_LOOPS", "2"))
+    privacy_mode: bool = os.getenv("PRIVACY_MODE", "true").lower() == "true"
     
     # RAG settings
     rag_chunk_size: int = int(os.getenv("RAG_CHUNK_SIZE", "1000"))

@@ -293,6 +293,12 @@ class GlobalRAG(ProjectRAG):
                 path = os.path.join(root, file)
                 try:
                     mtime = os.path.getmtime(path)
+                    
+                    # Size Limit Check (10MB)
+                    if os.path.getsize(path) > 10 * 1024 * 1024:
+                        logger.warning(f"Skipping large file {file} ({os.path.getsize(path)//1024//1024}MB > 10MB)")
+                        continue
+
                     file_id = f"global:{file}"
                     
                     # Skip if already ingested and not modified

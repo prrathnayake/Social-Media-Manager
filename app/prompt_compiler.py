@@ -125,6 +125,13 @@ class PromptRegistry:
         ))
 
         self.register(PromptSpec(
+            call_id="memory.extract",
+            blocks=["default/memory_extract.md"],
+            required_vars=["user_input", "allowed_keys"],
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
             call_id="memory.summarize",
             blocks=["default/summarize.md"],
             required_vars=["conversation_text"],
@@ -223,7 +230,9 @@ class PromptBuilder:
         prompt_hash = hashlib.md5(final_prompt.encode("utf-8")).hexdigest()
 
         # Debug Logging
+        # Debug Logging
         try:
+            from app.config import settings
             log_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
             if not os.path.exists(log_dir):
                 os.makedirs(log_dir, exist_ok=True)
@@ -233,13 +242,18 @@ class PromptBuilder:
             import datetime
             timestamp = datetime.datetime.now().isoformat()
             
+            log_content = final_prompt
+            if settings.privacy_mode:
+                # Basic redaction
+                log_content = "[CONTENT REDACTED DUE TO PRIVACY_MODE]"
+            
             with open(log_file, "a", encoding="utf-8") as f:
                 f.write(f"\n{'='*40}\n")
                 f.write(f"TIMESTAMP: {timestamp}\n")
                 f.write(f"CALL_ID:   {call_id}\n")
                 f.write(f"ROLE:      {spec.model_role}\n")
                 f.write(f"{'-'*40}\n")
-                f.write(final_prompt)
+                f.write(log_content)
                 f.write(f"\n{'='*40}\n")
         except Exception as e:
             logger.warning(f"Failed to log prompt: {e}")

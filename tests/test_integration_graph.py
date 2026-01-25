@@ -52,8 +52,15 @@ class TestGraphIntegration(unittest.TestCase):
         self.mock_scope_instance = self.mock_scope_cls.return_value
         self.mock_scope_instance.classify.return_value = {"scope": "SOCIAL_MEDIA_RELATED"}
         
+        # Patch UsageGuard
+        self.usage_patcher = patch('app.usage.UsageGuard')
+        self.mock_usage = self.usage_patcher.start()
+        self.mock_usage_instance = self.mock_usage.return_value
+        self.mock_usage_instance.check_limit.return_value = True
+        
     def tearDown(self):
         self.scope_patcher.stop()
+        self.usage_patcher.stop()
         try:
             shutil.rmtree(self.test_dir)
         except OSError: pass

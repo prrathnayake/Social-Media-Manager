@@ -210,3 +210,19 @@ class ToolRouter:
     def reset(self):
         """Reset call count for new turn."""
         self.call_count = 0
+
+class ToolPolicy:
+    """
+    Static policy enforcer for tool access based on user tier.
+    """
+    @staticmethod
+    def allow(tool_name: str, user_tier: str) -> bool:
+        """
+        Check if tool is allowed for the user's tier.
+        For now, we allow all tools for all tiers, but this is the hook for enforcement.
+        Future: Block 'generate_image' for free tier if needed.
+        """
+        # Example restriction (commented out for now):
+        # if user_tier == "free" and tool_name == "generate_image":
+        #     return False
+        return True

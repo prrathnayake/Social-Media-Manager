@@ -1,16 +1,45 @@
-# Memory Extraction Prompt
+---
+description: Extract stable user preferences for long-term memory
+model_role: utility
+---
+You are a memory filter for a specialized social media agent.
+Your goal is to extract **STABLE USER PREFERENCES** from the conversation.
 
-Analyze the following conversation turn and extract any facts worth remembering long-term.
+# Input
+**User Message**:
+"""
+{{user_input}}
+"""
 
-Focus on:
-- User preferences (e.g., "I prefer dark mode", "I like short responses")
-- Brand rules (e.g., "Never use emojis", "Always use blue color scheme")
-- Important decisions (e.g., "We decided to post at 9am daily")
-- Key facts (e.g., "The product launch is on March 15th")
+**Allowed Preference Keys**:
+{{allowed_keys}}
 
-Output format:
-If there are facts to remember, output them as a JSON array:
-["fact 1", "fact 2"]
+# Strict Rules
+1. **IGNORE** all decision confirmations (e.g. "Option A", "Yes", "Go ahead").
+2. **IGNORE** all planning discussions (e.g. "Next steps", "Timeline", "Deliverables").
+3. **IGNORE** all request-specific instructions that aren't permanent preferences (e.g. "Make this one blue").
+4. **EXTRACT** only enduring facts about the brand, voice, or style (e.g. "Our brand color is neon cyan").
+5. **VERIFY** that the `source_quote` exists verbatim in the user message.
 
-If nothing worth remembering, output:
-[]
+# Output Format
+Return a JSON object with this structure:
+```json
+{
+    "candidates": [
+        {
+            "key": "brand_name",
+            "value": "EXTRACTED VALUE",
+            "confidence": 0.95, 
+            "stability": "high",
+            "source_quote": "substring from message"
+        }
+    ],
+    "rejects": [
+        {
+            "text": "User chose option A",
+            "reason": "Decision/Confirmation is not a preference"
+        }
+    ]
+}
+```
+If nothing is worth saving, return `"candidates": []`.

@@ -81,35 +81,39 @@ def jail_path(root: str, relative_path: str) -> str:
     Safely resolves path ensuring it stays within root directory.
     Uses strict commonpath check to prevent traversal.
     """
-    # 1. Resolve Root
     root_path = Path(root).resolve()
     
-    # 2. Join and Resolve Candidate
-    # Note: relative_path might be absolute or using .. traversal
-    # We treat it as relative to root, but if it starts with /, os.path.join would reset.
-    # We should strip leading slashes or join carefully?
-    # os.path.join(root, "/etc") -> /etc (unsafe behavior for join).
-    # Correct way: root / relative_path.lstrip(sep) ?
-    
-    # For robust "jail", we assume relative_path SHOULD be relative.
-    # If it's absolute, we reject or check if it's strictly inside?
-    # The requirement says: "Replace any prefix matching safe_join with realpath + commonpath checks"
+    # Treat absolute paths as relative to root by stripping anchor
+    # e.g. /etc/passwd -> etc/passwd
+    # This prevents os.path.join from resetting to root of filesystem
+    clean_relative = relative_path.lstrip(os.sep)
+    if os.path.isabs(relative_path):
+        # Handle cases where lstrip might not catch drive letters on Windows if not careful,
+        # though Path(x).is_absolute() usually implies root anchor.
+        # For simple robustness:
+        clean_relative = Path(relative_path).name # This might be too aggressive if we want subdirs.
+        # Better:
+        try:
+             clean_relative = Path(relative_path).relative_to(Path(relative_path).anchor)
+        except:
+             pass 
+
+    # Robust join: 
+    # If Input is "sub/file", we join. 
+    # If Input is "/sub/file", we want "root/sub/file".
+    # simple lstrip of os.sep is usually sufficient for non-drive paths.
     
     cand_path = (root_path / relative_path.lstrip(os.sep)).resolve()
     
-    # 3. Check Common Path
-    # This prevents logical escapes like symlinks pointing out
+    # Check Common Path
     try:
-        # Resolve resolves symlinks too.
         if os.path.commonpath([root_path, cand_path]) != str(root_path):
             raise ValueError(f"Security: Path escapes jail. {cand_path} is not inside {root_path}")
     except ValueError:
-        # commonpath raises if paths are on different drives (Windows)
-        raise ValueError(f"Security: Path escapes jail (Drive mismatch). {cand_path} vs {root_path}")
+        raise ValueError(f"Security: Path escapes jail (Drive mismatch or other error). {cand_path} vs {root_path}")
         
     return str(cand_path)
 
-# Alias for backward compatibility (or replace usages)
 def safe_join(root: str, *paths: str) -> str:
     """
     Safely join one or more path components to the root, ensuring confinement.
@@ -118,7 +122,6 @@ def safe_join(root: str, *paths: str) -> str:
     if not paths:
         return str(Path(root).resolve())
     
-    # helper: join all parts then check jail
     payload = os.path.join(*paths)
     return jail_path(root, payload)
 

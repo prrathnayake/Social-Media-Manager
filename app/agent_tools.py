@@ -23,17 +23,15 @@ def search_web(query: str) -> str:
     Search the web for real-time information.
     Useful for checking news, stats, pricing, or verifying facts.
     """
+    from app.tools.search_providers import get_search_provider
     try:
-        if not settings.tavily_api_key:
-             return "Error: TAVILY_API_KEY not configured."
+        provider = get_search_provider()
+        results = provider.search(query, max_results=3)
         
-        tool = TavilySearchResults(
-            max_results=3,
-            tavily_api_key=settings.tavily_api_key
-        )
-        results = tool.invoke({"query": query})
-        
-        # Format results
+        # Handle simple error return from provider
+        if isinstance(results, list) and len(results) == 1 and results[0]["url"] == "error":
+             return str(results[0]["content"])
+
         out = []
         for r in results:
             out.append(f"- {r.get('content')} (Source: {r.get('url')})")
@@ -174,13 +172,14 @@ def update_image_brief(
     return f"BRIEF_UPDATE: {json.dumps(updates)}"
 
 @tool
-def schedule_post(content: str, time_str: str) -> str:
+def schedule_post(content: str, time_str: str, project_dir: Optional[str] = None) -> str:
     """
     Schedule a post for a specific time.
     
     Args:
         content: The text content of the post.
         time_str: The scheduled time as a string (ISO format preferred).
+        project_dir: (Internal) Project directory for isolation.
         
     Returns:
         str: Confirmation message.
@@ -195,4 +194,4 @@ def schedule_post(content: str, time_str: str) -> str:
         dt = datetime.datetime.now()
         
     logger.info(f"Tool call: schedule_post(len_content={len(content)}, time={dt})")
-    return scheduler.schedule_post(content, dt)
+    return scheduler.schedule_post(content, dt, project_dir)

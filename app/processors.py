@@ -98,21 +98,83 @@ class PatternExtractor(BaseProcessor):
         return self._parse_json(resp.content)
 
 class MemoryRater(BaseProcessor):
+    ALLOWED_KEYS = {
+        "brand_name", "audience", "logo_type", "color_direction", 
+        "typography_preference", "platform_default", "reference_preference"
+    }
+    
+    BLOCKED_PATTERNS = [
+        "option", "selected", "confirm", "next steps", "deliverables", 
+        "timeline", "plan", "go with", "proceed"
+    ]
+
     def run(self, conversation_text: str, rag_context: str = "") -> List[Dict[str, Any]]:
         # T0
         llm = self.llms.t0
-        result = builder.build(
-            call_id="pipeline.rating",
-            variables={
-                "conversation": conversation_text,
-                "context": rag_context or "No project context."
-            }
-        )
-        resp = llm.invoke([
-            SystemMessage(content=result["final_prompt"])
-        ])
-        data = self._parse_json(resp.content)
-        return data.get("memories", [])
+        
+        # Hard truncate conversation to just the relevant turn to avoid pollution
+        # We assume the caller passes only the latest user message
+        
+        try:
+            result = builder.build(
+                call_id="memory.extract",
+                variables={
+                    "user_input": conversation_text,
+                    "allowed_keys": list(self.ALLOWED_KEYS)
+                }
+            )
+            resp = llm.invoke([
+                SystemMessage(content=result["final_prompt"])
+            ])
+            data = self._parse_json(resp.content)
+            candidates = data.get("candidates", [])
+            
+            validated_memories = []
+            for cand in candidates:
+                if self._validate_candidate(cand, conversation_text):
+                    validated_memories.append({
+                        "content": f"{cand['key']}: {cand['value']}",
+                        "type": "fact", # Standardize on fact
+                        "importance": 3, # Implicit high importance if it passed strict gate
+                        "source": "user"
+                    })
+                    
+            return validated_memories
+            
+        except Exception as e:
+            logger.warning(f"Memory extraction failed: {e}")
+            return []
+
+    def _validate_candidate(self, cand: Dict, user_text: str) -> bool:
+        """Hard Gate logic."""
+        key = cand.get("key")
+        value = cand.get("value", "").lower()
+        quote = cand.get("source_quote", "").strip()
+        conf = cand.get("confidence", 0)
+        
+        # 1. Key Check
+        if key not in self.ALLOWED_KEYS:
+            logger.warning(f"Memory Gate: Rejected invalid key '{key}'")
+            return False
+            
+        # 2. Blocklist Check
+        if any(bad in value for bad in self.BLOCKED_PATTERNS):
+            logger.warning(f"Memory Gate: Rejected blocked content '{value}'")
+            return False
+            
+        # 3. Confidence Check
+        if conf < 0.75:
+            logger.warning(f"Memory Gate: Low confidence {conf}")
+            return False
+            
+        # 4. Source Quote Integrity
+        # Ensure the quote actually appears in user text (prevents hallucination)
+        # We do a loose check (case insensitive)
+        if quote.lower() not in user_text.lower():
+             logger.warning(f"Memory Gate: Source quote not found in text.")
+             return False
+             
+        return True
 
 class QualityGate(BaseProcessor):
     def run(self, user_request: str, context: str, packet: Dict[str, Any] = None) -> Dict[str, Any]:
@@ -141,15 +203,14 @@ class ControlDecision(BaseProcessor):
         Input: clean structured decision packet.
         Output: validated decision dict.
         """
-        # Dynamic Model Selection
-        llm = select_model("control_decision", packet, self.llms)
-        
-        # 0. Deterministic Override (Speed + Reliability)
         user_msg = packet.get("user_message", "").strip().lower()
         import re
         
-        # Force EXECUTE on confirmation
-        # Matches start of string with word boundary or punctuation
+        current_mode = packet.get("execution_mode", "COLLECTING")
+        
+        # --- 0. DETERMINISTIC INTENT OVERRIDES (Highest Priority) ---
+        
+        # Override 1: CONFIRMATION -> FLIP TO EXECUTE
         if re.search(r"^\s*(confirm|approved|go ahead|do it|yes|proceed|execute)(\b|[.,!])", user_msg):
             logger.info("Deterministic Override: User confirmed execution.")
             return {
@@ -157,42 +218,125 @@ class ControlDecision(BaseProcessor):
                 "execution_mode": "EXECUTE",
                 "approval_required": False,
                 "awaiting_user": False,
+                "intent_confirmed": True, # LATCH
                 "skip_nodes": ["research_gate", "inspiration_gate", "synthesize", "extract_patterns"],
                 "questions": [],
                 "missing_fields": [],
                 "reason": "Deterministic approval override"
             }
             
-        # Stay in PROPOSE/COLLECTING on rejection/edit
+        # Override 2: CHANGE/STOP -> REVERT TO COLLECTING
         if re.search(r"^\s*(change|edit|not yet|no|wait|stop)(\b|[.,!])", user_msg):
              logger.info("Deterministic Override: User requested change/stop.")
-             # Force back to propose or collecting? Letaries default to COLLECTING to get new info
              return {
-                "next_node": "store_answer", # Ask what to change
+                "next_node": "store_answer", 
                 "execution_mode": "COLLECTING",
                 "approval_required": True,
-                "awaiting_user": True, # Wait for user input
+                "awaiting_user": True,
+                "intent_confirmed": False, # UNLATCH
                 "skip_nodes": [],
                 "questions": ["What changes would you like to make?"],
                 "missing_fields": [],
                 "reason": "Deterministic rejection override"
             }
 
-        # GREETING HANDLER: Route simple greetings directly to build_prompt for response generation
-        if re.search(r"^\s*(hi|hello|hey|good morning|good afternoon|good evening|howdy|greetings|yo|sup|what's up|whats up)(\b|[.,!?]|$)", user_msg):
-            logger.info("Deterministic Override: Greeting detected, routing to build_prompt.")
+        # Override 3: GREETING -> DIRECT RESPONSE (COLLECTING)
+        if re.search(r"^\s*(hi|hello|hey|good morning|howdy|greetings)(\b|[.,!?]|$)", user_msg):
+            logger.info("Deterministic Override: Greeting detected.")
             return {
                 "next_node": "build_prompt",
                 "execution_mode": "COLLECTING",
                 "approval_required": False,
                 "awaiting_user": False,
-                "skip_nodes": ["research_gate", "inspiration_gate", "synthesize", "extract_patterns"],
+                "skip_nodes": ["research_gate", "inspiration_gate", "synthesize"],
                 "questions": [],
-                "missing_fields": [],
                 "reason": "Greeting - direct response"
             }
+            
+        # --- 1. TRAFFIC LIGHT ENFORCEMENT ---
+        
+        # GREEN LIGHT: If we are ALREADY in EXECUTE mode, STAY in EXECUTE mode.
+        # Do NOT ask the LLM "what to do". just build prompt and run tools.
+        if current_mode == "EXECUTE" or packet.get("intent_confirmed"):
+             logger.info("Traffic Light: GREEN (Execution Pipeline Force)")
+             return {
+                "next_node": "build_prompt",
+                "execution_mode": "EXECUTE",
+                "approval_required": False,
+                "awaiting_user": False,
+                "intent_confirmed": True,
+                "skip_nodes": ["research_gate", "inspiration_gate", "synthesize"],
+                "questions": [],
+                "reason": "Forced execution pipeline"
+            }
 
-        # 1. Build Prompt
+        # YELLOW LIGHT: PROPOSE mode. Check if user APPROVES or QUESTIONS.
+        # We let the LLM decide if we need more info (back to red) or if we are good (green).
+        # Actually... if we are in PROPOSE, we shouldn't be running ControlDecision unless user input came in.
+        # If user input matches "confirm" (handled above), we go green.
+        # If user input matches "change" (handled above), we go red.
+        # If user input is ambiguous? (e.g. "What about X?") -> LLM handles it.
+        
+        
+        # --- 2. LLM DECISION (For COLLECTING/PROPOSING) ---
+        
+        # Dynamic Model Selection
+        llm = select_model("control_decision", packet, self.llms)
+        
+        try:
+            # Inject Inspiration Latch info into constraints
+            constraints = packet.get("constraints", [])
+            if packet.get("inspiration_done"):
+                constraints.append("Block inspiration_gate (already done).")
+            if packet.get("research_done"):
+                constraints.append("Block research_gate (already done).")
+
+            result = builder.build(
+                call_id="controller",
+                variables={
+                    "execution_mode": current_mode,
+                    "user_message": packet.get("user_message", ""),
+                    "missing_fields": packet.get("missing_fields", []),
+                    "constraints": constraints
+                }
+            )
+            prompt_text = result["final_prompt"]
+        except Exception:
+            prompt_text = f"Analyze state: {json.dumps(packet)}"
+
+        try:
+            resp = llm.invoke([
+                SystemMessage(content=prompt_text),
+                HumanMessage(content=packet.get("user_message", ""))
+            ])
+            data = self._parse_json(resp.content)
+        except Exception as e:
+            logger.error(f"Controller LLM failed: {e}")
+            return self._fallback_decision(packet, error=str(e))
+            
+        # --- 3. POST-LLM VALIDATION ---
+        
+        # Logic: If LLM wants to go to EXECUTE but approval_required=True, force PROPOSE first.
+        if data.get("execution_mode") == "EXECUTE" and data.get("approval_required"):
+             logger.warning("Controller wanted EXECUTE but approval_required is True. Downgrading to PROPOSE.")
+             data["execution_mode"] = "PROPOSE"
+             data["next_node"] = "store_answer" # Ask for confirmation
+             
+        # Logic: If PROPOSE mode, next_node must be store_answer (to present plan).
+        if data.get("execution_mode") == "PROPOSE":
+             data["next_node"] = "store_answer"
+             
+        # Logic: Block re-entry to gates
+        node = data.get("next_node")
+        if packet.get("research_done") and node == "research_gate":
+             logger.warning("Controller tried research loop. Forcing store_answer.")
+             data["next_node"] = "store_answer"
+        
+        if packet.get("inspiration_done") and node == "inspiration_gate":
+             logger.warning("Controller tried inspiration loop. Forcing store_answer.")
+             data["next_node"] = "store_answer"
+
+        return data
         try:
             result = builder.build(
                 call_id="controller",
@@ -256,6 +400,23 @@ class ControlDecision(BaseProcessor):
         # Rule: Prevent research loop - if research_attempts >= 1, block research_gate
         if packet.get("research_attempts", 0) >= 1 and node == "research_gate":
             logger.warning("Validation: Blocking research_gate - max attempts reached")
+            return False
+            
+        # --- TRAFFIC LIGHT RULES ---
+        
+        # 1. COLLECTING -> Must go to PROPOSE, not EXECUTE
+        if packet.get("execution_mode") == "COLLECTING" and mode == "EXECUTE":
+            logger.warning("Validation: Invalid jump COLLECTING -> EXECUTE. Must PROPOSE first.")
+            return False
+            
+        # 2. PROPOSE -> Must require approval
+        if mode == "PROPOSE" and not appr:
+            logger.warning("Validation: PROPOSE mode must have approval_required=True.")
+            return False
+            
+        # 3. EXECUTE -> No Research/Inspiration
+        if mode == "EXECUTE" and node in ["research_gate", "inspiration_gate", "synthesize", "extract_patterns"]:
+            logger.warning(f"Validation: Blocked {node} in EXECUTE mode.")
             return False
             
         return True
