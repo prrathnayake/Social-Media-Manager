@@ -259,7 +259,7 @@ class ScenarioRunner:
         # Append to index
         self._append_to_index(scenario.id, run_id, results, telemetry)
         
-        print(f"\n{'✅' if results['passed'] else '❌'} {scenario.id}")
+        print(f"\n{'[PASS]' if results['passed'] else '[FAIL]'} {scenario.id}")
         print(f"   Run: {run_id}")
         print(f"   LLM Calls: {telemetry.metrics['llm_calls']}")
         print(f"   Tool Calls: {telemetry.metrics['tool_calls']}")
