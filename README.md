@@ -1,76 +1,133 @@
-# Social Media Agent (SMA)
+# Social Media Agent (SMA) - Project Report
 
-A production-grade Python CLI agent for social media content creation with:
-- ✅ Multi-project support with isolated memory
-- ✅ LangGraph-based orchestration
-- ✅ RAG (document ingestion + semantic search)
-- ✅ Tool integration (calculator, web search, image generation)
-- ✅ Usage limits & quotas
-- ✅ Security hardening (path traversal, SSRF, prompt injection protection)
+A production-grade, autonomous AI agent designed to plan, create, and schedule social media content. Built with **LangGraph**, it features a deterministic state machine, strict memory gating, and enterprise-grade security hardening.
 
-## Quick Start
+---
 
+## 🏗️ Architecture
+
+The agent operates on a **LangGraph** orchestration layer, defining a strict state machine that governs behavior.
+
+### 1. The "Traffic Light" State Machine
+To prevent infinite loops and ensure reliability, the workflow follows a strict tri-state logic:
+
+1.  🔴 **Collecting (COLLECTING)**:
+    *   **Goal**: Gather context, preferences, and requirements.
+    *   **Allowed Nodes**: `research_gate`, `inspiration_gate`, `store_answer`.
+    *   **Behavior**: The agent asks clarifying questions or runs loop-controlled research tasks. It *cannot* execute tools in this state.
+
+2.  🟡 **Proposing (PROPOSE)**:
+    *   **Goal**: Present a plan for user review.
+    *   **Allowed Nodes**: `store_answer` (for presenting plan).
+    *   **Behavior**: The agent synthesizes gathered info into a concrete plan. It waits for user approval.
+
+3.  🟢 **Executing (EXECUTE)**:
+    *   **Goal**: Perform the work (Generate, Call Tools, Save).
+    *   **Allowed Nodes**: `build_prompt` -> `generate` -> `run_tools` -> `persist`.
+    *   **Behavior**: Once intent is **latched** (confirmed by user), the system overrides the LLM controller and forces a linear execution pipeline. Backtracking is disabled until completion.
+
+### 2. Core Components
+
+| Component | Description | File Path |
+|-----------|-------------|-----------|
+| **Controller** | The brain (`ControlDecision`) that decides the next step based on state. | `app/processors.py` |
+| **Router** | Deterministic logic that enforces state boundaries and handles node skipping. | `app/graph.py` |
+| **Prompt Compiler** | Dynamic prompt assembly from markdown templates. | `app/prompt_compiler.py` |
+| **Memory Store** | SQLite-based storage for organic memories and summaries. | `memory/core.py` |
+| **Usage Guard** | Rate limiting and cost control system. | `app/usage.py` |
+
+---
+
+## 🧠 Memory System
+
+The agent uses a sophisticated tiered memory architecture:
+
+*   **Short-Term**: Current conversation window (managed by LangChain).
+*   **Vector (RAG)**: Semantic search for uploaded documents (`/ingest`).
+*   **Organic Memory**:
+    *   **Extraction**: The agent passively extracts "facts" and "preferences" from user messages.
+    *   **Hard Gating**: A strict `MemoryRater` validator ensures only high-confidence, non-transient info is saved. It rejects phrases like "I might want" or "Option A" to prevent pollution.
+    *   **Sanitization**: Memories are vetted against blocklists.
+
+---
+
+## 🛡️ Security & Hardening
+
+This project prioritizes security by design:
+
+1.  **Policy Guards**:
+    *   **Input/Output Redaction**: `PolicyGuard` scans for secrets (API keys, PII) and masks them before they reach the LLM or the user.
+    *   **Prompt Injection**: Scans for jailbreak attempts.
+2.  **Path Confinement**:
+    *   File tools use `safe_join` to prevent path traversal attacks (e.g., accessing `../../etc/passwd`).
+3.  **Scope Guard**:
+    *   A dedicated classifier rejects off-topic queries (e.g., "Write python code for a flask app") before they enter the main graph.
+4.  **Audit Logging**:
+    *   Security-relevant events are logged to `data/audit.jsonl`.
+
+---
+
+## 🔌 Capabilities & Tools
+
+### Search Providers
+The agent supports multiple search backends, configurable via `.env`:
+*   **Tavily** (`SEARCH_PROVIDER=tavily`): Optimized for LLM agents.
+*   **SerpAPI** (`SEARCH_PROVIDER=serpapi`): Google Search results.
+
+### Toolset
+*   **Vision**: `analyze_image` (GPT-4o Vision) for understanding image assets.
+*   **Generation**: hooks for `generate_social_content` and `generate_media`.
+*   **Scheduling**: `schedule_post` for calendar management.
+
+---
+
+## 🚀 Usage
+
+### Installation
 ```bash
 # 1. Install dependencies
 pip install -e .
 
-# 2. Configure environment
+# 2. Setup Env
 cp .env.example .env
-# Edit .env with your API keys:
-#   OPENAI_API_KEY (required)
-#   TAVILY_API_KEY (optional - web search)
-#   KIE_API_KEY (optional - image generation)
-
-# 3. Run the agent
-python agent.py
+# Set OPENAI_API_KEY, TAVILY_API_KEY (or SERPAPI_API_KEY)
 ```
 
-## Commands
+### Key Commands
+| Command | Action |
+|---------|--------|
+| `/project <name>` | Switch contexts (isolated memory/files). |
+| `/ingest <text>` | Feed knowledge into RAG. |
+| `/memory` | Inspect what the agent currently "knows". |
+| `/usage` | Check your token limits and costs. |
+| `/context` | Debug view of current state token count. |
 
-| Command | Description |
-|---------|-------------|
-| `/project <name>` | Switch/create project |
-| `/new` | Start new conversation |
-| `/chats` | List conversations |
-| `/ingest <text>` | Add text to knowledge base |
-| `/ingest_file <path>` | Ingest PDF/TXT file |
-| `/attach <path>` | Attach image to next message |
-| `/memory` | List active memories |
-| `/usage` | View usage limits |
-| `/login <user> <pass>` | Login |
-| `/register <user> <pass>` | Register |
-| `/help` | Show all commands |
+### Debugging
+*   **Prompts**: All compiled prompts are logged to `data/prompts.log` for inspection.
+*   **Memory Cleaning**: Run `python scripts/clean_memories.py` to purge bad memories.
 
-## Project Structure
+---
 
-```
-SMA/
-├── app/                 # Core application code
-│   ├── graph.py         # LangGraph workflow
-│   ├── processors.py    # LLM processors
-│   └── tools/           # Tool implementations
-├── prompts/             # Centralized prompt templates
-├── memory/              # Memory management
-├── knowledge/           # RAG source files (gitignored)
-├── data/                # User data (gitignored)
-├── tests/               # Test suite
-└── agent.py             # CLI entry point
-```
+## 🔄 Development Workflow
 
-## Testing
-
+### Testing
+We use `pytest` for unit and integration testing.
 ```bash
-pytest tests/           # Run all tests
-pytest -v               # Verbose output
+# Run all tests
+pytest tests/
+
+# Run specific suite
+pytest tests/test_workflow.py
+pytest tests/test_memory_gates.py
 ```
 
-## Security
+### Adding Prompts
+Prompts are located in `prompts/`. Do not hardcode strings in Python.
+1. Create `prompts/my_feature.md`.
+2. Register it in `app/prompt_compiler.py`.
+3. Use `builder.build("my_feature")`.
 
-- **Scope Guard**: Blocks non-social-media queries
-- **Path Traversal Protection**: Jails file operations
-- **RAG Injection Protection**: Untrusted content tagging
-- **Audit Logging**: Security events in `logs/audit.jsonl`
+---
 
 ## License
-
 MIT
