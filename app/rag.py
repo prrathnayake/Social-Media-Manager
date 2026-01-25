@@ -250,11 +250,19 @@ class GlobalRAG(ProjectRAG):
     Shared across all projects.
     """
     def __init__(self, openai_api_key: str):
-        # Root dir is 2 levels up from app/rag.py?
-        # app/rag.py -> app/ -> root/
+        from app.config import settings
+        
+        self.knowledge_dir = settings.knowledge_dir
+        # Determine index dir relative to knowledge dir or standard location
+        # Keeping index separate from content is cleaner.
+        # If knowledge is "knowledge", index is "data/rag_faiss_global" ?
+        # Or just "rag_faiss_global" at root?
+        # Let's keep it at root for now to match legacy, but derived from logic if possible?
+        # Actually, let's just use a fixed root path for the INDEX to avoid polluting the user's content folder.
+        
         root_dir = os.path.dirname(os.path.dirname(__file__))
-        self.knowledge_dir = os.path.join(root_dir, "knowledge")
         self.index_dir = os.path.join(root_dir, "rag_faiss_global")
+        
         self.openai_api_key = openai_api_key
         self._embeddings = None
         

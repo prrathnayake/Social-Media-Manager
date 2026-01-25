@@ -39,7 +39,7 @@ class Settings(BaseModel):
     chat_temperature: float = float(os.getenv("CHAT_TEMPERATURE", "0.4"))
     utility_temperature: float = float(os.getenv("UTILITY_TEMPERATURE", "0"))
     data_dir: str = os.getenv("DATA_DIR", "data/projects")
-    knowledge_dir: str = os.getenv("KNOWLEDGE_DIR", "data/knowledge")
+    knowledge_dir: str = os.getenv("KNOWLEDGE_DIR", "knowledge")
     assets_dir: str = os.getenv("ASSETS_DIR", "data/assets")
     recent_turns: int = int(os.getenv("RECENT_TURNS", "12"))
     summary_trigger_chars: int = int(os.getenv("SUMMARY_TRIGGER_CHARS", "12000"))
