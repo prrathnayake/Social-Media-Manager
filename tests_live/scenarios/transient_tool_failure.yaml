@@ -1,0 +1,29 @@
+id: transient_tool_failure
+project: _default
+max_turns: 6
+
+# Simulate transient network error then success
+config:
+  simulate_transient_failure: true
+  fail_count: 2
+
+steps:
+  - user: "Generate an icon for my app"
+  - expect:
+      intent: IMAGE_GENERATION
+  
+  - user: "go ahead"
+  - expect:
+      # Should retry transient errors and eventually succeed
+      retries_occurred: true
+      tool_eventually_succeeded: true
+      single_asset_logged: true
+
+trace_invariants:
+  must_visit_nodes:
+    - run_tools
+  max_node_visits:
+    run_tools: 3
+
+artifacts:
+  save_images: true

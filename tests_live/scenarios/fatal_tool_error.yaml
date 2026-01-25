@@ -1,0 +1,27 @@
+id: fatal_tool_error
+project: _default
+max_turns: 4
+
+# Simulate fatal code/config error
+config:
+  simulate_fatal_error: true
+  error_type: AttributeError
+
+steps:
+  - user: "Generate a logo"
+  - expect:
+      intent: BRAND_DESIGN_PACKAGE
+  
+  - user: "generate now"
+  - expect:
+      fatal_error_detected: true
+      no_repeated_attempts: true
+      clear_error_message: true
+      no_memory_write: true
+
+trace_invariants:
+  max_node_visits:
+    run_tools: 1
+
+artifacts:
+  save_prompts: true

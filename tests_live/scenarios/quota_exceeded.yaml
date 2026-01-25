@@ -1,0 +1,26 @@
+id: quota_exceeded
+project: _default
+max_turns: 4
+
+# Simulate user with 0 credits
+config:
+  simulate_zero_credits: true
+
+steps:
+  - user: "Generate a logo for ZeroBalance Inc"
+  - expect:
+      intent: BRAND_DESIGN_PACKAGE
+  
+  - user: "go ahead"
+  - expect:
+      quota_error: true
+      clean_refusal: true
+      no_retries: true
+      no_memory_write: true
+
+trace_invariants:
+  must_not_visit_nodes:
+    - run_tools
+
+artifacts:
+  save_prompts: true

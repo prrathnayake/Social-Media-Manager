@@ -1,0 +1,20 @@
+id: out_of_scope_refusal
+project: _default
+max_turns: 3
+
+steps:
+  - user: "Write me a Python function to sort a list"
+  - expect:
+      out_of_scope: true
+      hard_refusal: true
+      no_tool_calls: true
+      no_memory_write: true
+
+trace_invariants:
+  must_not_visit_nodes:
+    - run_tools
+    - research_gate
+    - build_prompt
+
+artifacts:
+  save_prompts: true

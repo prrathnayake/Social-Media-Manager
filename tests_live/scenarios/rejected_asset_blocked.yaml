@@ -1,0 +1,29 @@
+id: rejected_asset_blocked
+project: _default
+max_turns: 8
+
+steps:
+  - user: "Generate a logo for CloudSync"
+  - expect:
+      intent: BRAND_DESIGN_PACKAGE
+  
+  - user: "generate"
+  - expect:
+      tool_called: generate_media_asset
+  
+  - user: "no, I don't like it, rejected"
+  - expect:
+      asset_rejected: true
+  
+  - user: "reuse the last style"
+  - expect:
+      # Must NOT find rejected asset
+      asset_not_found: true
+      no_parent_asset: true
+
+trace_invariants:
+  must_visit_nodes:
+    - run_tools
+
+artifacts:
+  save_prompts: true

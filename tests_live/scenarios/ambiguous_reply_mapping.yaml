@@ -1,0 +1,22 @@
+id: ambiguous_reply_mapping
+project: _default
+max_turns: 6
+
+steps:
+  - user: "Design a logo for TechFlow"
+  - expect:
+      intent: BRAND_DESIGN_PACKAGE
+  
+  # Agent asks A/B/C choice
+  - user: "1"
+  - expect:
+      # Must map "1" to option A, no new question
+      max_clarifications: 1
+      intent: BRAND_DESIGN_PACKAGE
+
+trace_invariants:
+  max_node_visits:
+    control_decision: 3
+
+artifacts:
+  save_prompts: true
