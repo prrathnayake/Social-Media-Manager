@@ -3,7 +3,9 @@
 A production-grade, autonomous AI agent built with **LangGraph**. It features a deterministic state machine, strict memory gating, and enterprise-grade security hardening.
 
 > [!IMPORTANT]
-> For a complete, well-detailed technical description of every logic and architectural component, please refer to the **[Architecture Specification](docs/ARCHITECTURE_SPECIFICATION.md)**.
+> **Learning the Logic:**
+> - 📄 **[Technical Deep Dive](docs/ARCHITECTURE_SPECIFICATION.md)**: Exhaustive technical specification of all components.
+> - 📊 **[Visual Flow Diagrams](docs/FLOW_DIAGRAMS.md)**: Diagrams for the State Machine, Gateway, and Memory Loop.
 
 ---
 
@@ -139,10 +141,11 @@ Detailed documentation is available in the `docs/` directory:
     *   [Developer Onboarding](docs/developer_onboarding.md) - For new contributors.
     *   [Configuration Reference](docs/configuration.md) - Environment variables deep-dive.
 
-*   **Architecture**:
+*   **Architecture & Logic**:
+    *   [Architecture Specification](docs/ARCHITECTURE_SPECIFICATION.md) - Deep dive into all "Logics".
+    *   [Visual Flow Diagrams](docs/FLOW_DIAGRAMS.md) - State & Data flowcharts.
     *   [Project Structure](docs/project_structure.md) - Codebase map.
-    *   [Core Workflow](docs/core_workflow.md) - State machine logic.
-    *   [Graph Nodes Reference](docs/graph_nodes_reference.md) - Technical node details.
+    *   [Core Workflow](docs/core_workflow.md) - State machine node details.
     *   [Memory System](docs/memory_system.md) - FAISS & Organic Memory internals.
 
 *   **Integrations**:

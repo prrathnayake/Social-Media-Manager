@@ -15,7 +15,7 @@ SMA/
 │   ├── rag.py          # Vector Database & RAG interface
 │   ├── usage.py        # Token counting & Quota management
 │   ├── security.py     # Path confinement & cryptography
-│   ├── llm_controller.py # (Legacy) Direct LLM wrapper
+│   ├── llm_controller.py # THE GATEWAY: Central async choke point for ALL LLM calls
 │   └── tools/          # Tool Implementations
 │       ├── core.py         # Basic tools (calc, etc)
 │       └── vision.py       # Image analysis tools

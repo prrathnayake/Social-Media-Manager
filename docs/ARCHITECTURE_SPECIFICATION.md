@@ -76,7 +76,34 @@ The agent features several layers of hardening to prevent leakage and misuse:
 
 ---
 
-## 6. Prompt Engineering: Prompts-as-Code
+## 6. Logic Overrides & Determinism
+
+To minimize LLM unpredictability, the system uses two "Hard Logic" patterns:
+
+### A. Regex Overrides
+In `app/processors.py` (`ControlDecision`), we don't just ask the LLM "What should I do?". We first run the user message against a set of regex patterns:
+- If use says "Yes", "Confirm", or "Go ahead" -> Mode is forced to `EXECUTE`.
+- If user says "Stop", "Cancel", or "No" -> Mode is forced to `COLLECTING` (Red).
+- **Result**: Immediate, 0-latency reaction to binary user signals.
+
+### B. Node Latching
+During the `EXECUTE` phase, the `Router` logic in `app/graph.py` ignores any LLM-requested node transitions and forces the linear path. This prevents the agent from "taking a detour" to search again when it should be fulfilling a confirmed prompt.
+
+---
+
+## 7. Data Isolation: Project Directories
+
+The SMA supports multi-tenancy via a strictly partitioned file system:
+- **Location**: `data/projects/<project_id>/`
+- **Contents**:
+  - `project.sqlite3`: Local organic memory.
+  - `vector_store/`: FAISS index for local RAG.
+  - `history.jsonl`: Local chat logs.
+- **Switching**: The `/project <id>` slash command re-instantiates all connectors (DB, FAISS) to the new folder, ensuring zero data leakage between different brand contexts.
+
+---
+
+## 8. Prompt Engineering: Prompts-as-Code
 
 Prompts are stored as modular `.md` files in `prompts/`.
 - **`PromptSpec`**: Defines the "recipe" (which blocks to use, which variables are required).
