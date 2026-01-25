@@ -364,6 +364,9 @@ class MemoryStore:
                 FOREIGN KEY(parent_asset_id) REFERENCES asset_log(id)
             )
         """)
+        # --- INDEXES FOR ASSET LOG (Performance + Integrity) ---
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_status_type ON asset_log(status, type, created_at)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_hash ON asset_log(hash)")
         self.conn.commit()
     
     def get_all_memories(self) -> List[str]:

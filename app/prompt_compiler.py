@@ -238,10 +238,10 @@ class PromptBuilder:
         import hashlib
         prompt_hash = hashlib.md5(final_prompt.encode("utf-8")).hexdigest()
 
-        # Debug Logging
-        # Debug Logging
+        # --- STRUCTURED AUDIT LOGGING (Production Grade) ---
         try:
             from app.config import settings
+            import json as json_lib
             log_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
             if not os.path.exists(log_dir):
                 os.makedirs(log_dir, exist_ok=True)
@@ -251,19 +251,30 @@ class PromptBuilder:
             import datetime
             timestamp = datetime.datetime.now().isoformat()
             
-            log_content = final_prompt
-            if settings.privacy_mode:
-                # Basic redaction
-                log_content = "[CONTENT REDACTED DUE TO PRIVACY_MODE]"
+            # Structured log entry (no raw content unless DEBUG_PROMPTS=1)
+            log_entry = {
+                "timestamp": timestamp,
+                "call_id": call_id,
+                "model_role": spec.model_role,
+                "blocks_used": files_used,
+                "variables_used": list(final_vars.keys()),
+                "prompt_hash": prompt_hash,
+                "token_estimate": len(final_prompt) // 4,  # Rough estimate
+                "policy_id": spec.context_policy.__class__.__name__ if spec.context_policy else "None"
+            }
             
             with open(log_file, "a", encoding="utf-8") as f:
-                f.write(f"\n{'='*40}\n")
-                f.write(f"TIMESTAMP: {timestamp}\n")
-                f.write(f"CALL_ID:   {call_id}\n")
-                f.write(f"ROLE:      {spec.model_role}\n")
-                f.write(f"{'-'*40}\n")
-                f.write(log_content)
-                f.write(f"\n{'='*40}\n")
+                f.write(json_lib.dumps(log_entry) + "\n")
+            
+            # Raw prompt only in debug mode
+            if os.environ.get("DEBUG_PROMPTS") == "1" and not settings.privacy_mode:
+                debug_file = os.path.join(log_dir, "prompts_debug.log")
+                with open(debug_file, "a", encoding="utf-8") as f:
+                    f.write(f"\n{'='*40}\n")
+                    f.write(f"CALL_ID: {call_id}\n")
+                    f.write(f"{'-'*40}\n")
+                    f.write(final_prompt)
+                    f.write(f"\n{'='*40}\n")
         except Exception as e:
             logger.warning(f"Failed to log prompt: {e}")
 
