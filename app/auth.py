@@ -131,6 +131,52 @@ class AuthManager:
             return False
         finally:
             conn.close()
+    
+    @staticmethod
+    def get_profile(user_id: str) -> dict:
+        """
+        Get user profile details.
+        Returns dict with username, tier, credits, created_at, etc.
+        """
+        conn = get_system_conn()
+        try:
+            cur = conn.execute("""
+                SELECT username, tier, credit_balance, total_credits_purchased, 
+                       last_renewal_date, plan_start_date, created_at
+                FROM users WHERE id = ?
+            """, (user_id,))
+            row = cur.fetchone()
+            
+            if not row:
+                return {}
+            
+            return {
+                "user_id": user_id,
+                "username": row[0],
+                "tier": row[1],
+                "credit_balance": row[2] or 0.0,
+                "total_purchased": row[3] or 0.0,
+                "last_renewal": row[4],
+                "plan_start": row[5],
+                "created_at": row[6]
+            }
+        finally:
+            conn.close()
+    
+    @staticmethod
+    def update_username(user_id: str, new_username: str) -> bool:
+        """Update user's display name."""
+        conn = get_system_conn()
+        try:
+            conn.execute("UPDATE users SET username = ? WHERE id = ?", (new_username, user_id))
+            conn.commit()
+            logger.info(f"Updated username for {user_id} to {new_username}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to update username: {e}")
+            return False
+        finally:
+            conn.close()
 
 from functools import wraps
 from app.context import get_user_id

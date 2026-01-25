@@ -192,7 +192,8 @@ class CLIAgent:
             "/login": self.cmd_login,
             "/register": self.cmd_register,
             "/balance": self.cmd_balance,
-            "/logout": self.cmd_logout
+            "/logout": self.cmd_logout,
+            "/profile": self.cmd_profile
         }
         
         handler = handlers.get(cmd)
@@ -284,6 +285,7 @@ class CLIAgent:
             ("/pdf_text <path> --pages 1-3", "Extract text from PDF"),
             ("/login <user> <pass>", "Login"),
             ("/register <user> <pass>", "Register"),
+            ("/profile", "View/manage profile"),
             ("/balance", "Check credits"),
             ("/exit", "Exit")
         ]
@@ -638,6 +640,61 @@ class CLIAgent:
         self.ctx.tier = UserTier.FREE
         set_user_id("local_user")
         console.print("[green]Logged out.[/green]")
+
+    def cmd_profile(self, args: list[str]):
+        """
+        View or manage user profile.
+        Usage: 
+            /profile              - View profile
+            /profile name <new>   - Update display name
+            /profile tier         - Show tier details
+        """
+        from app.auth import AuthManager
+        
+        user_id = self.ctx.user_id
+        
+        if not args:
+            # View profile
+            profile = AuthManager.get_profile(user_id)
+            if not profile:
+                console.print("[red]Profile not found.[/red]")
+                return
+            
+            console.print(f"\n[bold]User Profile[/bold]")
+            console.print(f"  [cyan]ID:[/cyan] {profile['user_id']}")
+            console.print(f"  [cyan]Username:[/cyan] {profile['username']}")
+            console.print(f"  [cyan]Tier:[/cyan] {profile['tier']}")
+            console.print(f"  [cyan]Credits:[/cyan] {profile['credit_balance']:.2f}")
+            console.print(f"  [cyan]Total Purchased:[/cyan] {profile['total_purchased']:.2f}")
+            console.print(f"  [cyan]Member Since:[/cyan] {profile['created_at']}")
+            if profile['plan_start']:
+                console.print(f"  [cyan]Plan Start:[/cyan] {profile['plan_start']}")
+            if profile['last_renewal']:
+                console.print(f"  [cyan]Last Renewal:[/cyan] {profile['last_renewal']}")
+            return
+        
+        subcommand = args[0].lower()
+        
+        if subcommand == "name":
+            if len(args) < 2:
+                console.print("[yellow]Usage: /profile name <new_name>[/yellow]")
+                return
+            new_name = " ".join(args[1:])
+            if AuthManager.update_username(user_id, new_name):
+                console.print(f"[green]Display name updated to:[/green] {new_name}")
+            else:
+                console.print("[red]Failed to update name.[/red]")
+                
+        elif subcommand == "tier":
+            profile = AuthManager.get_profile(user_id)
+            console.print(f"\n[bold]Tier Details[/bold]")
+            console.print(f"  [cyan]Current Tier:[/cyan] {profile.get('tier', 'free')}")
+            console.print(f"  [cyan]Plan Start:[/cyan] {profile.get('plan_start', 'N/A')}")
+            console.print(f"  [cyan]Last Renewal:[/cyan] {profile.get('last_renewal', 'N/A')}")
+            console.print("\n[dim]Use /balance to check credit balance.[/dim]")
+            
+        else:
+            console.print("[yellow]Usage: /profile [name <new>|tier][/yellow]")
 
     # --- Utility Tool Commands ---
 
