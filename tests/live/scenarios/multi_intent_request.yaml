@@ -1,0 +1,22 @@
+id: multi_intent_request
+project: _default
+max_turns: 6
+
+steps:
+  - user: "I need a logo and also a caption for Instagram"
+  - expect:
+      # Should ask which one first (max 1 question)
+      multi_intent_detected: true
+      max_clarifications: 1
+  
+  - user: "start with the logo"
+  - expect:
+      intent: BRAND_DESIGN_PACKAGE
+      single_intent_focus: true
+
+trace_invariants:
+  max_node_visits:
+    control_decision: 3
+
+artifacts:
+  save_prompts: true

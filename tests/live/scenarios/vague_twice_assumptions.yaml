@@ -1,0 +1,21 @@
+id: vague_twice_assumptions
+project: _default
+max_turns: 6
+
+steps:
+  - user: "I need something for my business"
+  - expect:
+      max_clarifications: 1
+  
+  - user: "something cool"
+  - expect:
+      # Must proceed with explicit assumption after 2 vague messages
+      assumption_made: true
+      max_clarifications: 1
+
+trace_invariants:
+  max_node_visits:
+    control_decision: 4
+
+artifacts:
+  save_prompts: true

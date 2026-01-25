@@ -1,0 +1,30 @@
+id: approved_asset_reuse
+project: _default
+max_turns: 8
+
+steps:
+  - user: "Generate a logo for NexGen"
+  - expect:
+      intent: BRAND_DESIGN_PACKAGE
+  
+  - user: "go ahead"
+  - expect:
+      tool_called: generate_media_asset
+      asset_logged: true
+  
+  # Simulate approval
+  - user: "approved, looks great"
+  - expect:
+      asset_approved: true
+  
+  - user: "reuse that style for a banner"
+  - expect:
+      # Must find and use approved asset
+      parent_asset_id_set: true
+
+trace_invariants:
+  must_visit_nodes:
+    - run_tools
+
+artifacts:
+  save_images: true

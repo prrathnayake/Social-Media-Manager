@@ -37,7 +37,10 @@ SMA/
 │   └── components/     # Feature-specific prompts
 ├── scripts/            # ➤ UTILITY SCRIPTS
 │   └── clean_memories.py # Admin tool to purge bad memories
-├── tests/              # ➤ TEST SUITE
+├── tests/              # ➤ TEST SUITE (Unit, Integration, and Live E2E)
+│   ├── live/                # Live E2E Scenario infrastructure
+│   │   ├── runner.py        # Scenario replayer
+│   │   └── scenarios/       # YAML scenario files
 │   ├── test_workflow.py     # Graph logic tests
 │   ├── test_memory_gates.py # Validation tests
 │   └── ...
