@@ -36,17 +36,30 @@ Organic memory operates as the solution to the "Context Window" problem:
 
 The Retrieval-Augmented Generation (RAG) system allows the agent to ingest and recall large external documents (brand guides, PDFs, text files).
 
-### Ingestion
-Using the `/ingest` or `/ingest_file` commands:
-1.  Text is split into chunks (RecursiveCharacterTextSplitter).
-2.  Embeddings are generated using OpenAI's `text-embedding-3-small`.
-3.  Vectors are stored locally in a FAISS index (`data/projects/<name>/vector_store`).
+### The Vector Vectorization Workflow
+The RAG system is fully automated. When you provide data via `/ingest`:
 
-### Retrieval
-During the **Research** or **Planning** phases:
-1.  The agent formulates a query.
-2.  The RAG system retrieves the top-k most similar chunks (Top-K=3 or 5).
-3.  These chunks are injected into the system prompt context as `retrieved_docs`.
+1.  **Vectorization**:
+    *   The text is sliced into 500-token chunks.
+    *   Each chunk is passed to OpenAI's `text-embedding-3-small` model.
+    *   The model returns a 1536-dimensional vector (a list of floating point numbers) representing the *semantic meaning* of that text.
+
+2.  **Storage (FAISS)**:
+    *   These vectors are saved into a local FAISS (Facebook AI Similarity Search) index file.
+    *   Unlike a standard database, FAISS is optimized to calculate the "distance" between vectors at lightning speed.
+
+3.  **Semantic Retrieval**:
+    *   When the agent builds a prompt (e.g., in `gather_context_node`), it converts the user's current question into a vector.
+    *   It asks FAISS: *"Find the 3 chunks in the database that are geometrically closest to this question vector."*
+    *   **Result**: Even if you don't use exact keywords, the system finds the relevant rules (e.g., query "logo rules" matches document context "Brand Mark Guidelines").
+
+4.  **Prompt Injection**:
+    *   The raw text of these 3 chunks is pulled and inserted into the `{{retrieved_docs}}` variable of the system prompt.
+    *   The LLM reads this "Cheat Sheet" before answering, effectively hallucinating less and adhering to your specific docs.
+
+5.  **Lifecycle Management**:
+    *   **Creation**: vectors are created on `/ingest`.
+    *   **Deletion**: Deleting the `data/projects/<name>/vector_store` folder resets the brain. Currently, meaningful individual deletion requires a re-index.
 
 ## 3. Ephemeral Context (Short-Term)
 
