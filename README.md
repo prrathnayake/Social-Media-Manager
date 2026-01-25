@@ -129,5 +129,28 @@ Prompts are located in `prompts/`. Do not hardcode strings in Python.
 
 ---
 
+## 📚 Documentation Index
+Detailed documentation is available in the `docs/` directory:
+
+*   **Getting Started**:
+    *   [User Manual](docs/user_manual.md) - For end-users.
+    *   [Developer Onboarding](docs/developer_onboarding.md) - For new contributors.
+    *   [Configuration Reference](docs/configuration.md) - Environment variables deep-dive.
+
+*   **Architecture**:
+    *   [Project Structure](docs/project_structure.md) - Codebase map.
+    *   [Core Workflow](docs/core_workflow.md) - State machine logic.
+    *   [Graph Nodes Reference](docs/graph_nodes_reference.md) - Technical node details.
+    *   [Memory System](docs/memory_system.md) - FAISS & Organic Memory internals.
+
+*   **Integrations**:
+    *   [API Services](docs/api_services.md) - OpenAI, KIE, Search.
+    *   [Tools & Providers](docs/tools_and_providers.md) - Tool definitions.
+    *   [Prompt Architecture](docs/prompt_architecture.md) - Templating system.
+    *   [Security](docs/security.md) - Policy & Confinement.
+    *   [Testing Strategy](docs/testing.md) - CI/Test patterns.
+
+---
+
 ## License
 MIT
