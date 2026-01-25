@@ -251,7 +251,7 @@ def build_graph(
         user_input = state["user_input"]
         
         # --- APPROVAL SIGNAL OVERRIDE (Pre-LLM) ---
-        from app.guards import is_approval
+        from app.guards import is_approval, is_delegation, BRAND_DEFAULTS
         if is_approval(user_input):
             # User gave explicit approval, latch intent and skip to execution
             logger.info("Controller: Approval signal detected, latching intent to EXECUTE")
@@ -261,6 +261,22 @@ def build_graph(
             state["approval_required"] = False
             state["skip_nodes"] = ["research_gate", "inspiration_gate"]
             return state
+        
+        # --- DELEGATION DETECTION (Pre-LLM) ---
+        if is_delegation(user_input):
+            logger.info("Controller: Delegation detected, boosting confidence and reducing friction")
+            state["delegated"] = True
+            state["confidence"] = min(1.0, state.get("confidence", 0.7) + 0.2)
+            # If already in a branding task, latch to execution
+            if state.get("detected_intent") == "BRAND_DESIGN_PACKAGE":
+                state["execution_mode"] = "EXECUTE"
+                state["route"] = "build_prompt"
+                state["skip_nodes"] = ["research_gate", "inspiration_gate"]
+                # Apply brand defaults to scratch
+                scratch = state.get("scratch", {})
+                scratch.update(BRAND_DEFAULTS)
+                state["scratch"] = scratch
+                return state
         
         # Build Packet
         packet = build_decision_packet(state, user_input)

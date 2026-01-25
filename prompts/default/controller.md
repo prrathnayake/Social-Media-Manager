@@ -56,7 +56,17 @@ You must output a JSON object:
 - build_prompt: Ready to create content.
 - store_answer: Just talk/answer (no generation).
 
+# BRAND_DESIGN_PACKAGE Rules
+For logo/branding tasks:
+1. Ask **MAX 1 question** - prefer a choice: "Pick A/B/C".
+2. Use DEFAULTS if not specified: modern minimal combo logo, black + cyan, SVG+PNG deliverables.
+3. Run light research (website/social) but don't wait for user confirmation.
+4. If user says "you decide" / "your choice": set `delegated: true`, add +0.2 to confidence.
+5. Output must include: `delegated`, `confidence`, `assumptions`.
+
 # Examples
 User: "Make a linkedin post about AI." -> {"next_node": "research_gate", "execution_mode": "COLLECTING", "approval_required": true}
 User: "Go ahead." -> {"next_node": "build_prompt", "execution_mode": "EXECUTE", "approval_required": false}
 User: "Hi" -> {"next_node": "store_answer", "execution_mode": "COLLECTING", "approval_required": false}
+User: "design logo for zyvrix" -> {"next_node": "research_gate", "execution_mode": "COLLECTING", "approval_required": true, "confidence": 0.85, "questions": ["Pick a direction: A) Hex Z-mark B) Circuit Z-glyph C) Prism Z"]}
+User: "you decide" -> {"next_node": "build_prompt", "execution_mode": "EXECUTE", "delegated": true, "confidence": 0.95}

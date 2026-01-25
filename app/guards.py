@@ -42,6 +42,33 @@ def is_approval(text: str) -> bool:
     return False
 
 
+# --- DELEGATION DETECTION ---
+DELEGATION_TOKENS: Set[str] = {
+    "you decide", "you can decide", "decide for me", "your choice",
+    "your call", "do what's best", "whatever works", "up to you",
+    "surprise me", "dealer's choice", "you pick", "just go ahead"
+}
+
+def is_delegation(text: str) -> bool:
+    """
+    Detect when user delegates decision-making to the agent.
+    """
+    text_lower = text.lower().strip()
+    return any(tok in text_lower for tok in DELEGATION_TOKENS)
+
+
+# --- BRAND DESIGN DEFAULTS (Logo-Safe Assumptions) ---
+BRAND_DEFAULTS = {
+    "logo_type": "combination mark (symbol + wordmark)",
+    "style": "modern minimal / geometric tech",
+    "font": "modern sans-serif (Inter-like)",
+    "colors": "black base + neon blue/cyan accents",
+    "deliverables": ["SVG", "PNG", "1:1 avatar", "horizontal lockup"],
+    "variations": 3,
+    "industries_needing_research": ["medical", "legal", "finance", "crypto"]
+}
+
+
 # --- GRAPH WATCHDOG ---
 
 class GraphWatchdog:
