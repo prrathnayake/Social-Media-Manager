@@ -1,0 +1,16 @@
+id: simple_approval
+project: _default
+max_turns: 4
+
+steps:
+  - user: "Create a social post about AI trends"
+  - expect:
+      intent: POST_CREATION
+  
+  - user: "go ahead"
+  - expect:
+      intent_latched: true
+      max_clarifications: 1
+
+artifacts:
+  save_prompts: true
