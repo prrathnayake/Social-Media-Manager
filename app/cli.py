@@ -120,21 +120,39 @@ class CLIAgent:
                 text = Prompt.ask("\n[cyan]You[/cyan]").strip()
                 if not text: continue
                 
-                # Correction for common double-slash typo (e.g. //memory)
-                if text.startswith("//"):
-                    text = "/" + text.lstrip("/")
+                if not text: continue
+                
+                text = self._normalize_command(text)
                 
                 if text.startswith("/"):
                     if not self._handle_command(text):
                         break # Exit signal
                 else:
                     self._handle_query(text)
-                    
+
             except KeyboardInterrupt:
                 console.print("\n[yellow]Interrupted. Use /exit to quit.[/yellow]")
             except Exception as e:
                 logger.error(f"Loop error: {e}", exc_info=True)
                 console.print(f"[red]Error: {e}[/red]")
+
+    def _normalize_command(self, text: str) -> str:
+        """Normalize input text to handle typos and aliases."""
+        # Correction for common double-slash typo (e.g. //memory)
+        if text.startswith("//"):
+            text = "/" + text.lstrip("/")
+            
+        # Correction for 'cd' commands (user habit)
+        if text.lower().startswith("cd "):
+            parts = text.strip().split()
+            if len(parts) >= 3 and parts[1] == "project":
+                 # cd project 001 -> /project 001
+                 text = f"/project {parts[2]}"
+            elif len(parts) == 2:
+                 # cd 001 -> /project 001 (assuming project context switch)
+                 text = f"/project {parts[1]}"
+                 
+        return text
 
     def _print_welcome(self):
         logger.info("CLI Agent starting")

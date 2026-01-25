@@ -205,7 +205,10 @@ class TestToolReliability(unittest.TestCase):
             result = self.media_proc.generate_media("A scenic landscape", "image")
             
             # Verify result contains local path (since download succeeded)
-            self.assertIn("job-456.png", result)
+            # Naming convention is now slug + date + short_id
+            self.assertIn(".png", result)
+            # The task id 'job-456' -> short 'job-'
+            self.assertIn("job-", result)
             self.assertIn("http", result)
 
 

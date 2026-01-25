@@ -92,61 +92,60 @@ async def generate_social_content(topic: str, platform: str) -> str:
     logger.info(f"Tool call: generate_social_content(topic={topic}, platform={platform})")
     return await content_gen.generate_content(topic, platform)
 
-@tool
-def generate_media_asset(
-    subject: str,
-    action: str,
-    scene: str,
-    style: str,
-    aspect_ratio: str,
-    lighting: str = "balanced",
-    camera: str = "standard",
-    must_keep: str = "",
-    must_avoid: str = ""
-) -> str:
-    """
-    Generate an image/video asset using a structured brief.
-    All core fields (subject, action, scene, style, aspect_ratio) must be detailed.
-    
-    Args:
-        subject: The main subject (person, object).
-        action: What is happening / pose.
-        scene: Location and background details.
-        style: Artistic style (e.g., "cinematic", "photorealistic", "illustration").
-        aspect_ratio: Format (e.g., "1:1", "16:9", "9:16").
-        lighting: Lighting conditions (optional).
-        camera: Camera angle/lens (optional).
-        must_keep: Specific elements to include (brand colors, logos).
-        must_avoid: Elements to exclude.
+    # Build Prompt via LLM (Nano Banana Pro Optimization)
+    try:
+        from app.llm_controller import run_llm
+        from app.llms import get_llms
+        from app.rag import GlobalRAG
         
-    Returns:
-        str: URL or path to the generated asset.
-    """
-    # Strict Validation
-    missing = []
-    if not subject or len(subject) < 3: missing.append("subject")
-    if not action or len(action) < 3: missing.append("action")
-    if not scene or len(scene) < 3: missing.append("scene")
-    if not style or len(style) < 3: missing.append("style")
-    
-    if missing:
-        error_msg = f"TRANSITION DENIED: Cannot generate image. Missing required fields: {', '.join(missing)}. Please GATHER these details first."
-        logger.warning(f"Generation blocked: {error_msg}")
-        return error_msg
+        # We need LLMs instance. Since tools are stateless functions in LangChain usually, 
+        # we might need to get global or pass it? 
+        # app.llms.get_llms() handles global caching effectively.
+        
+        llms = get_llms(settings)
+        
+        # Fetch Global Instructions
+        global_instructions = ""
+        try:
+             # Use GlobalRAG to find relevant prompt engineering guidelines
+             rag = GlobalRAG(openai_api_key=settings.openai_api_key)
+             docs = rag.search("Nano Banana prompt engineering instructions", k=2)
+             if docs:
+                 global_instructions = "\n".join([d.page_content for d in docs])
+                 logger.info(f"Retrieved {len(docs)} global instruction blocks.")
+        except Exception as e:
+             logger.warning(f"Failed to fetch global instructions: {e}")
 
-    # Build Constraint-First Prompt
-    final_prompt = f"""
-Main subject: {subject}
-Action: {action}
-Scene: {scene}
-Style: {style}
-Camera: {camera} Lighting: {lighting}
-Must keep: {must_keep}
-Must avoid: {must_avoid}
-Output: aspect ratio {aspect_ratio}
-"""
+        response_msg, _ = await run_llm(
+            call_id="tool.image_builder",
+            variables={
+                "subject": subject,
+                "action": action,
+                "scene": scene,
+                "style": style,
+                "aspect_ratio": aspect_ratio,
+                "camera": camera,
+                "lighting": lighting,
+                "must_keep": must_keep,
+                "must_avoid": must_avoid,
+                "global_instructions": global_instructions
+            },
+            llms=llms,
+            bypass_cache=True # Always fresh generation
+        )
+        
+        final_prompt = response_msg.content.strip()
+        logger.info(f"LLM-Enhanced Prompt: {final_prompt[:100]}...")
+        
+    except Exception as e:
+        logger.error(f"Prompt optimization failed: {e}. Falling back to basic constraint prompt.")
+        final_prompt = f"{subject} doing {action} in {scene}. Style: {style}. {camera}, {lighting}. Aspect Ratio: {aspect_ratio}"
+
     logger.info(f"Tool call: generate_media_asset(subject={subject}, style={style})")
-    return media_proc.generate_media(final_prompt.strip(), "image", aspect_ratio=aspect_ratio)
+    # media_proc is synchronous? If so, it might block event loop.
+    # But if media_proc uses requests, it IS blocking. 
+    # Ideally should thread it, but for now we accept it.
+    return media_proc.generate_media(final_prompt, "image", aspect_ratio=aspect_ratio)
 
 @tool
 def update_image_brief(

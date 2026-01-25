@@ -143,6 +143,15 @@ class PromptRegistry:
         ))
         
         self.register(PromptSpec(
+            call_id="tool.image_builder",
+            blocks=["tools/image_prompt.md"],
+            required_vars=["subject", "action", "scene", "style", "aspect_ratio"],
+            optional_vars=["global_instructions", "camera", "lighting", "must_keep", "must_avoid"],
+            context_policy=ContextPolicy(include_rag=True), # Enable RAG for global knowledge instructions
+            model_role="content_gen" 
+        ))
+        
+        self.register(PromptSpec(
             call_id="tool.search.summarize",
             blocks=["tools/search_summarize.md"],
             required_vars=["search_results", "query"],
