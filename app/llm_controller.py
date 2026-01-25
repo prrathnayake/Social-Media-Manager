@@ -46,7 +46,8 @@ async def run_llm(
     state: Dict[str, Any] = None,
     messages: List[BaseMessage] = None,
     packet: Dict[str, Any] = None,
-    tools: List[Any] = None
+    tools: List[Any] = None,
+    llms: Any = None
 ) -> Tuple[BaseMessage, Dict[str, Any]]:
     """
     Single Entry Point for all LLM calls.
@@ -111,7 +112,8 @@ async def run_llm(
         response_text = _mock_model_execution(prompt_text, call_id, final_vars)
         response_msg = AIMessage(content=response_text)
     else:
-        llms = get_llms()
+        if llms is None:
+            llms = get_llms()
         # Create packet for select_model if not provided
         if not packet:
             packet = {"user_message": query}
@@ -124,6 +126,8 @@ async def run_llm(
         
         # Invoke real model
         input_msgs = messages if messages else [SystemMessage(content=prompt_text)]
+        
+        print(f"DEBUG: run_llm CallID={call_id} llm.llm ID: {id(llm.llm)}")
         
         # Use ainvoke for async
         response_msg = await executable.ainvoke(input_msgs)

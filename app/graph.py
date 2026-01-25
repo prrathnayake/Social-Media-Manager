@@ -927,7 +927,8 @@ def build_graph(
                 state=state,
                 messages=state["messages"],
                 tools=tools,
-                packet=packet
+                packet=packet,
+                llms=llms
             )
             return {"messages": [response_msg]}
         except Exception as e:
@@ -1097,7 +1098,8 @@ def build_graph(
             rag_context = state.get("retrieved_docs", "")
             
             try:
-                memories = await memory_rater.run(conversation_snippet, rag_context)
+                result = await memory_rater.run(conversation_snippet, rag_context)
+                memories = result.get("new", [])
                 if memories:
                     for m in memories:
                         if m.get('importance', 0) >= 1:
@@ -1134,7 +1136,8 @@ def build_graph(
                 res_msg, _ = await run_llm(
                     call_id="memory.summarize", # Ensure this spec exists or use default
                     variables={"prompt": prompt},
-                    messages=[SystemMessage(content=prompt)]
+                    messages=[SystemMessage(content=prompt)],
+                    llms=llms
                 )
                 store.set_summary(cid, res_msg.content)
         except Exception as e:

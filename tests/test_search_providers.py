@@ -1,28 +1,30 @@
-import unittest
-from unittest.mock import MagicMock, patch
+import pytest
+from unittest.mock import MagicMock, patch, AsyncMock
 from app.tools.search_providers import TavilyProvider, SerpAPIProvider, OpenAIDeepResearchProvider, get_search_provider
-from app.config import settings
 
-class TestSearchProviders(unittest.TestCase):
+# Use pytest-asyncio
+pytestmark = pytest.mark.asyncio
+
+class TestSearchProviders:
     
-    def test_factory_returns_correct_provider(self):
+    async def test_factory_returns_correct_provider(self):
         # 1. Default (Tavily)
         with patch('app.config.settings.search_provider', 'tavily'):
             p = get_search_provider()
-            self.assertIsInstance(p, TavilyProvider)
+            assert isinstance(p, TavilyProvider)
             
         # 2. SerpAPI
         with patch('app.config.settings.search_provider', 'serpapi'):
             p = get_search_provider()
-            self.assertIsInstance(p, SerpAPIProvider)
+            assert isinstance(p, SerpAPIProvider)
             
         # 3. OpenAI
         with patch('app.config.settings.search_provider', 'openai'):
             p = get_search_provider()
-            self.assertIsInstance(p, OpenAIDeepResearchProvider)
+            assert isinstance(p, OpenAIDeepResearchProvider)
 
     @patch('app.tools.search_providers.requests.get')
-    def test_serpapi_provider(self, mock_get):
+    async def test_serpapi_provider(self, mock_get):
         # Mock Response
         mock_resp = MagicMock()
         mock_resp.json.return_value = {
@@ -35,30 +37,27 @@ class TestSearchProviders(unittest.TestCase):
         
         with patch('app.config.settings.serpapi_api_key', 'test_key'):
             provider = SerpAPIProvider()
-            results = provider.search("test query", max_results=2)
+            results = await provider.search("test query", max_results=2)
             
-            self.assertEqual(len(results), 2)
-            self.assertEqual(results[0]["content"], "Snippet 1")
-            self.assertEqual(results[0]["url"], "http://example.com/1")
+            assert len(results) == 2
+            assert results[0]["content"] == "Snippet 1"
+            assert results[0]["url"] == "http://example.com/1"
             
             # Verify API call params
             args, kwargs = mock_get.call_args
-            self.assertIn("api_key", kwargs['params'])
-            self.assertEqual(kwargs['params']['q'], "test query")
+            assert "api_key" in kwargs['params']
+            assert kwargs['params']['q'] == "test query"
 
-    @patch('langchain_openai.ChatOpenAI')
-    @patch('app.tools.search_providers.settings')
-    def test_openai_provider(self, mock_settings, MockChat):
-        # Mock LLM
-        mock_llm = MockChat.return_value
-        mock_llm.invoke.return_value = MagicMock(content="Deep research summary here.")
+    @patch('app.llm_controller.run_llm')
+    async def test_openai_provider(self, mock_run_llm):
+        # Mock run_llm response
+        mock_run_llm.return_value = (MagicMock(content="Deep research summary here."), {})
         
         provider = OpenAIDeepResearchProvider()
-        results = provider.search("complex query")
         
-        self.assertEqual(len(results), 1)
-        self.assertEqual(results[0]["content"], "Deep research summary here.")
-        self.assertEqual(results[0]["url"], "internal://openai-deep-research")
-
-if __name__ == '__main__':
-    unittest.main()
+        # Ensure we await
+        results = await provider.search("complex query")
+        
+        assert len(results) == 1
+        assert results[0]["content"] == "Deep research summary here."
+        assert results[0]["url"] == "internal://openai-deep-research"

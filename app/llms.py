@@ -190,6 +190,8 @@ def select_model(node_name: str, packet: Dict[str, Any], llms: LLMs) -> ChatOpen
         tier = LLMTier.T1
     elif node_name == "run_tools":
         tier = LLMTier.T1 
+    elif node_name == "agent.system":
+        tier = LLMTier.T1
     elif node_name == "rate_memory":
         tier = LLMTier.T0
         

@@ -75,7 +75,8 @@ class IntentClarifier(BaseProcessor):
                 "current_intent": current_intent or "None",
                 "memory_keys": memory_keys[:5] if memory_keys else [],
                 "allowed_intents": ALLOWED_INTENTS
-            }
+            },
+            llms=self.llms
         )
         
         parsed = self._parse_json(response_msg.content)
@@ -97,7 +98,8 @@ class ResearchGate(BaseProcessor):
             variables={
                 "user_input": user_request,
                 "context": context
-            }
+            },
+            llms=self.llms
         )
         return self._parse_json(response_msg.content)
 
@@ -108,7 +110,8 @@ class InspirationGate(BaseProcessor):
             variables={
                 "user_input": user_request,
                 "context": context
-            }
+            },
+            llms=self.llms
         )
         return self._parse_json(response_msg.content)
 
@@ -118,7 +121,8 @@ class FactSynthesizer(BaseProcessor):
             call_id="pipeline.synthesize",
             variables={
                 "facts": search_results
-            }
+            },
+            llms=self.llms
         )
         return self._parse_json(response_msg.content)
 
@@ -128,7 +132,8 @@ class PatternExtractor(BaseProcessor):
             call_id="pipeline.patterns",
             variables={
                 "content_samples": samples
-            }
+            },
+            llms=self.llms
         )
         return self._parse_json(response_msg.content)
 
@@ -153,7 +158,8 @@ class MemoryRater(BaseProcessor):
                     "user_input": conversation_text,
                     "rag_context": rag_context,
                     "allowed_keys": list(self.ALLOWED_KEYS)
-                }
+                },
+                llms=self.llms
             )
             data = self._parse_json(response_msg.content)
             
@@ -246,7 +252,8 @@ class QualityGate(BaseProcessor):
             variables={
                 "user_input": user_request,
                 "context": context
-            }
+            },
+            llms=self.llms
         )
         return self._parse_json(response_msg.content)
 
@@ -329,17 +336,25 @@ class ControlDecision(BaseProcessor):
         # GREEN LIGHT: If we are ALREADY in EXECUTE mode, STAY in EXECUTE mode.
         # Do NOT ask the LLM "what to do". just build prompt and run tools.
         if current_mode == "EXECUTE" or packet.get("intent_confirmed"):
-             logger.info("Traffic Light: GREEN (Execution Pipeline Force)")
-             return {
-                "next_node": "build_prompt",
-                "execution_mode": "EXECUTE",
-                "approval_required": False,
-                "awaiting_user": False,
-                "intent_confirmed": True,
-                "skip_nodes": ["research_gate", "inspiration_gate", "synthesize"],
-                "questions": [],
-                "reason": "Forced execution pipeline"
-            }
+             # CHECK FOR RESEARCH OVERRIDE
+             # If user explicitly asks to research/search/find in EXECUTE mode, allow it.
+             if any(k in user_msg for k in ["research", "search", "find data", "look up", "gather info"]):
+                  logger.info("Traffic Light: GREEN -> YELLOW (Research Override Requested)")
+                  # Let it flow to LLM to decide (likely research_gate), or force a check.
+                  # Better: Pass through to LLM decision logic, do NOT return early.
+                  pass 
+             else:
+                 logger.info("Traffic Light: GREEN (Execution Pipeline Force)")
+                 return {
+                    "next_node": "build_prompt",
+                    "execution_mode": "EXECUTE",
+                    "approval_required": False,
+                    "awaiting_user": False,
+                    "intent_confirmed": True,
+                    "skip_nodes": ["research_gate", "inspiration_gate", "synthesize"],
+                    "questions": [],
+                    "reason": "Forced execution pipeline"
+                }
 
         # YELLOW LIGHT: PROPOSE mode. Check if user APPROVES or QUESTIONS.
         
@@ -365,7 +380,8 @@ class ControlDecision(BaseProcessor):
                     SystemMessage(content="Analyzing state..."), # Placeholder
                     HumanMessage(content=packet.get("user_message", ""))
                 ] if not settings.llm_mock_mode else None,
-                packet=packet
+                packet=packet,
+                llms=self.llms
             )
             data = self._parse_json(response_msg.content)
         except Exception as e:

@@ -1,8 +1,8 @@
-import unittest
-from unittest.mock import MagicMock
+import pytest
+from unittest.mock import MagicMock, AsyncMock
 from app.graph import router
 
-class TestWorkflow(unittest.TestCase):
+class TestWorkflow:
     
     def test_router_forces_execute_pipeline(self):
         """Verify that EXECUTE mode forces build_prompt even if target is wrong."""
@@ -14,7 +14,7 @@ class TestWorkflow(unittest.TestCase):
         
         # Should override research_gate to build_prompt
         next_node = router(state)
-        self.assertEqual(next_node, "build_prompt")
+        assert next_node == "build_prompt"
         
     def test_router_latch_forces_execute(self):
         """Verify that intent_confirmed flag forces build_prompt."""
@@ -25,7 +25,7 @@ class TestWorkflow(unittest.TestCase):
         }
         
         next_node = router(state)
-        self.assertEqual(next_node, "build_prompt")
+        assert next_node == "build_prompt"
 
     def test_router_skip_fallbacks(self):
         """Verify skip_nodes fallbacks."""
@@ -35,7 +35,7 @@ class TestWorkflow(unittest.TestCase):
             "route": "research_gate",
             "skip_nodes": ["research_gate"]
         }
-        self.assertEqual(router(state), "inspiration_gate")
+        assert router(state) == "inspiration_gate"
         
         # 2. Skip Inspiration -> Control
         state = {
@@ -43,33 +43,46 @@ class TestWorkflow(unittest.TestCase):
             "route": "inspiration_gate",
             "skip_nodes": ["inspiration_gate"]
         }
-        self.assertEqual(router(state), "control_decision")
+        assert router(state) == "control_decision"
 
-    def test_control_decision_logic(self):
+    @pytest.mark.asyncio
+    async def test_control_decision_logic(self):
         """Test the logic we added to ControlDecision (unit test approach)."""
         from app.processors import ControlDecision
+        from unittest.mock import patch, MagicMock, AsyncMock
         
-        # Mock LLMs
+        # Mock LLMs dependency
         llms = MagicMock()
         cd = ControlDecision(llms)
         
         # 1. Confirm Override
-        packet = {"user_message": "Yes, confirm it now."}
-        res = cd.run(packet)
-        self.assertEqual(res["execution_mode"], "EXECUTE")
-        self.assertTrue(res["intent_confirmed"])
+        # We patch app.processors.run_llm because ControlDecision calls it
+        mock_resp = MagicMock()
+        mock_resp.content = '{"execution_mode": "EXECUTE", "intent_confirmed": true}'
         
-        # 2. Stop Override
-        packet = {"user_message": "Wait, stop."}
-        res = cd.run(packet)
-        self.assertEqual(res["execution_mode"], "COLLECTING")
-        self.assertFalse(res.get("intent_confirmed", False))
-        
-        # 3. Traffic Light Force Green
-        packet = {"execution_mode": "EXECUTE", "user_message": "..."}
-        res = cd.run(packet)
-        # Should strictly return build_prompt without calling LLM
-        self.assertEqual(res["next_node"], "build_prompt")
-
-if __name__ == "__main__":
-    unittest.main()
+        with patch("app.processors.run_llm", new_callable=AsyncMock) as mock_run_llm:
+            mock_run_llm.return_value = (mock_resp, {})
+            
+            packet = {"user_message": "Yes, confirm it now."}
+            res = await cd.run(packet)
+            
+            # Since "Yes, confirm it now" triggers a REGEX OVERRIDE in ControlDecision.run (Line 285),
+            # it might NOT call run_llm at all.
+            # If it uses regex, it returns deterministic dict.
+            # Let's verify expectations:
+            assert res["execution_mode"] == "EXECUTE"
+            assert res["intent_confirmed"] is True
+            
+            # 2. Stop Override
+            # Also regex triggered
+            packet = {"user_message": "Wait, stop."}
+            res = await cd.run(packet)
+            assert res["execution_mode"] == "COLLECTING"
+            assert res.get("intent_confirmed", False) is False
+            
+            # 3. Traffic Light Force Green
+            # Also logic check
+            packet = {"execution_mode": "EXECUTE", "user_message": "..."}
+            res = await cd.run(packet)
+            # Should strictly return build_prompt without calling LLM
+            assert res["next_node"] == "build_prompt"

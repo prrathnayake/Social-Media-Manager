@@ -146,7 +146,7 @@ Must avoid: {must_avoid}
 Output: aspect ratio {aspect_ratio}
 """
     logger.info(f"Tool call: generate_media_asset(subject={subject}, style={style})")
-    return media_proc.generate_media(final_prompt.strip(), "image")
+    return media_proc.generate_media(final_prompt.strip(), "image", aspect_ratio=aspect_ratio)
 
 @tool
 def update_image_brief(

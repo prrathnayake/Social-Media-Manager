@@ -37,7 +37,15 @@ You do NOT answer the question directly. You output a JSON decision.
    - High Confidence (>0.8) = EXECUTE (Proposed Assumption).
 
 # Output Format
-You must output a JSON object:
+CRITICAL: You must output ONLY a valid JSON object. Do not wrap it in markdown code blocks (e.g., ```json ... ```). Do not include any text before or after the JSON.
+
+Example:
+{
+    "next_node": "...",
+    ...
+}
+
+Required JSON Structure:
 ```json
 {
     "next_node": "node_name",

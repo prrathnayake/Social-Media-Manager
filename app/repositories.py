@@ -129,6 +129,12 @@ class ChatManager:
 
     def create_chat(self, name: str) -> str:
         """Creates a new chat with a name. Returns conversation_id."""
+        import re
+        # Fix for "U n t i t l e d" bug: Collapse multiple spaces and strip
+        name = re.sub(r'\s+', ' ', name).strip()
+        # Heuristic: If it looks like "S paced  T ext" (high space ratio), collapse it? 
+        # For now, just standard cleanup.
+        
         cid = str(uuid.uuid4())
         try:
             with self._get_conn() as conn:

@@ -1,15 +1,17 @@
 """
 Unit tests for ContentGenerator
 """
-import unittest
-import os
+import pytest
 import shutil
 import tempfile
+from unittest.mock import MagicMock, AsyncMock
 from agents.content_generator import ContentGenerator
 from memory.preferences import PreferencesManager
 
-class TestContentGenerator(unittest.TestCase):
-    def setUp(self):
+@pytest.mark.asyncio
+class TestContentGenerator:
+    @pytest.fixture(autouse=True)
+    def setup(self):
         # Create a temp directory for preferences
         self.test_dir = tempfile.mkdtemp()
         self.prefs = PreferencesManager(self.test_dir)
@@ -28,38 +30,42 @@ class TestContentGenerator(unittest.TestCase):
         })
         
         self.generator = ContentGenerator(self.prefs)
-
-    def tearDown(self):
+        yield
         shutil.rmtree(self.test_dir)
 
-    def test_prompt_construction(self):
+    async def test_prompt_construction(self):
         """
         Test that the prompt is constructed correctly using templates, prefs, and context.
         """
-        # In a real unit test, mock self.generator.llm.invoke
-        from unittest.mock import MagicMock
+    async def test_prompt_construction(self):
+        """
+        Test that the prompt is constructed correctly using templates, prefs, and context.
+        """
+        from unittest.mock import patch
         
-        # We need to set the mock on the instance's llm attribute (internally _llm)
-        self.generator._llm = MagicMock()
+        # Patch run_llm in the agents module
         mock_response = MagicMock()
         mock_response.content = "Generated Content"
-        self.generator.llm.invoke.return_value = mock_response
         
-        result = self.generator.generate_content("AI", "Twitter")
-        
-        self.assertEqual(result, "Generated Content")
-        
-        # Verify call arguments
-        # args[0] is the list of messages
-        call_args = self.generator._llm.invoke.call_args[0][0]
-        user_msg = call_args[1].content
-        
-        print(f"Debug: Constructed Prompt: {user_msg}")
-        
-        self.assertIn("TEST TWEET", user_msg)
-        self.assertIn("AI", user_msg)
-        self.assertIn("#UnitTest", user_msg)
-        self.assertIn("FromContext", user_msg)
-
-if __name__ == '__main__':
-    unittest.main()
+        with patch("agents.content_generator.run_llm", new_callable=AsyncMock) as mock_run_llm:
+            mock_run_llm.return_value = (mock_response, {})
+            
+            result = await self.generator.generate_content("AI", "Twitter")
+            
+            assert result == "Generated Content"
+            
+            # Verify call arguments
+            # run_llm is called with call_id, variables, messages
+            call_args = mock_run_llm.call_args
+            kwargs = call_args.kwargs
+            variables = kwargs.get('variables', {})
+            
+            # The prompt is inside variables['prompt'] (based on code reading)
+            user_prompt = variables.get('prompt', '')
+            
+            print(f"Debug: Constructed Prompt: {user_prompt}")
+            
+            assert "TEST TWEET" in user_prompt
+            assert "AI" in user_prompt
+            assert "#UnitTest" in user_prompt
+            assert "FromContext" in user_prompt
