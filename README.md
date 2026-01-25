@@ -109,6 +109,7 @@ cp .env.example .env
 ### Debugging
 *   **Gateway Logs**: All LLM interactions (prompts/responses) are logged to `data/llm_gateway.log` for inspection.
 *   **Memory Cleaning**: Run `python scripts/clean_memories.py` to purge bad memories.
+*   **Total Reset**: Run `.\scripts\hard_reset.ps1` to wipe all data and start fresh as a brand-new app.
 
 ---
 

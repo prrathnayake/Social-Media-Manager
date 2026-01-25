@@ -100,3 +100,6 @@ These commands control the agent's environment.
 
 *   **"I hit a usage limit."**
     *   Check `/usage`. You may need to ask an admin to bump your tier in `app/usage.py`.
+
+*   **"I want to wipe everything and start over." (Nuclear Option)**
+    *   If you need to completely reset the application's memory, logs, and data, run `.\scripts\hard_reset.ps1` from your terminal. **Warning: This cannot be undone.**

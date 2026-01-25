@@ -36,7 +36,9 @@ SMA/
 │   ├── shared/         # Reusable blocks (Constraints, Formats)
 │   └── components/     # Feature-specific prompts
 ├── scripts/            # ➤ UTILITY SCRIPTS
-│   └── clean_memories.py # Admin tool to purge bad memories
+│   ├── clean_memories.py # Admin tool to purge bad memories
+│   ├── clean_repo.ps1    # (Safe) Clear caches/logs/temp files
+│   └── hard_reset.ps1    # (DANGER) TOTAL data wipe (Memory, History, Logs)
 ├── tests/              # ➤ TEST SUITE (Unit, Integration, and Live E2E)
 │   ├── live/                # Live E2E Scenario infrastructure
 │   │   ├── runner.py        # Scenario replayer
