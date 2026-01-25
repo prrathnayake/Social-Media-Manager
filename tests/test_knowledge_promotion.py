@@ -38,15 +38,15 @@ class TestKnowledgePromotion(unittest.TestCase):
         # Run
         result = self.rater.run(conversation, rag_context)
         
-        # Assertions
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]['source'], 'rag')
-        self.assertEqual(result[0]['content'], "System uses AES-128 Fernet encryption")
+        # Assertions - MemoryRater.run() returns {'new': [...], 'conflicts': [...]}
+        new_memories = result.get('new', [])
+        self.assertEqual(len(new_memories), 1)
+        self.assertEqual(new_memories[0]['source'], 'rag')
+        self.assertEqual(new_memories[0]['content'], "System uses AES-128 Fernet encryption")
         
         # Verify Prompt Construction
         args, _ = self.mock_llm.invoke.call_args
         messages = args[0]
-        # Check system message (index 0) contains RAG context
         # Check system message (index 0) contains RAG context header
         self.assertIn("Project Context (RAG)", messages[0].content)
         self.assertIn(rag_context, messages[0].content)

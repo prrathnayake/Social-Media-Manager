@@ -198,17 +198,19 @@ class MemoryRater(BaseProcessor):
         if any(bad in value for bad in self.BLOCKED_PATTERNS):
             logger.warning(f"Memory Gate: Rejected blocked content '{value}'")
             return False
-            
-        # 3. Source Quote Integrity (Legacy/Strict)
-        # If prompt doesn't return source_quote anymore, we might relax this or check 'justification'
-        # For now, if we are using the new prompt, we rely on the model.
-        # But to match 'Strict Rules' in prompt, we should verify existence.
-        # New prompt says "VERIFY the quote exists verbatim". 
-        # But we didn't ask for `source_quote` field in the new JSON! 
-        # We asked for `justification`.
-        # Let's relax this rule for now or verify `value` is in `user_text`?
-        # Safe bet: Check if value keywords appear in text.
         
+        # 3. Confidence Check (minimum 0.75)
+        confidence = cand.get("confidence", 0.0)
+        if confidence < 0.75:
+            logger.warning(f"Memory Gate: Rejected low confidence {confidence}")
+            return False
+            
+        # 4. Source Quote Integrity (Hallucination Check)
+        # If source_quote is provided, verify it exists in the original user text
+        if quote and quote.lower() not in user_text.lower():
+            logger.warning(f"Memory Gate: Rejected hallucinated quote '{quote}'")
+            return False
+            
         return True
 
 class QualityGate(BaseProcessor):

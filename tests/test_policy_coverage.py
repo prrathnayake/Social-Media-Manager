@@ -15,7 +15,8 @@ class TestPolicyCoverage(unittest.TestCase):
         # Specs that are allowed to skip policy (legacy or special cases)
         POLICY_EXEMPT = {"hooks.generate", "pipeline.inspiration_gate", "pipeline.synthesize", 
                          "pipeline.patterns", "pipeline.qa", "pipeline.rating", 
-                         "memory.extract", "memory.summarize", "agent.system"}
+                         "memory.extract", "memory.summarize", "agent.system",
+                         "test.social_gen"}  # Test fixture spec
         
         for call_id, spec in builder.registry._specs.items():
             if call_id in POLICY_EXEMPT:
