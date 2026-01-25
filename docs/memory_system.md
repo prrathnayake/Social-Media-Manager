@@ -23,6 +23,12 @@ Stored in the `organic_memories` table:
     *   **Blocklist Filter**: Rejects transient languages like "I think", "maybe", "Option A", "User chose".
     *   **Source Verification**: Ensures the fact is actually supported by the user's text (anti-hallucination).
 
+### Knowledge Promotion
+The system also actively "promotes" critical information found in RAG documents into Organic Memory.
+1.  **Mechanism**: When the `MemoryRater` analyzes a turn, it looks at both the user's message AND the retrieved RAG context.
+2.  **Promotion**: If a RAG document contains a high-value fact (e.g., "System uses AES-128") that is relevant to the active conversation, it is saved as a specific `fact` with `source='rag'`.
+3.  **Benefit**: This "caches" critical documentation into the agent's immediate memory, reducing reliance on probabilistic RAG retrieval for core constraints.
+
 ### Solving the Context Limit
 Organic memory operates as the solution to the "Context Window" problem:
 

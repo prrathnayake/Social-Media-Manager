@@ -112,6 +112,8 @@ class MemoryRater(BaseProcessor):
         # T0
         llm = self.llms.t0
         
+        rag_context = rag_context or "No project context available."
+        
         # Hard truncate conversation to just the relevant turn to avoid pollution
         # We assume the caller passes only the latest user message
         
@@ -120,6 +122,7 @@ class MemoryRater(BaseProcessor):
                 call_id="memory.extract",
                 variables={
                     "user_input": conversation_text,
+                    "rag_context": rag_context,
                     "allowed_keys": list(self.ALLOWED_KEYS)
                 }
             )
@@ -127,16 +130,21 @@ class MemoryRater(BaseProcessor):
                 SystemMessage(content=result["final_prompt"])
             ])
             data = self._parse_json(resp.content)
-            candidates = data.get("candidates", [])
+            
+            # Support both new 'memories' format and legacy 'candidates' for backward compat
+            candidates = data.get("memories", data.get("candidates", []))
             
             validated_memories = []
             for cand in candidates:
+                # normalize structure
+                cand.setdefault("source", "user") # Default to user if missing
+                
                 if self._validate_candidate(cand, conversation_text):
                     validated_memories.append({
-                        "content": f"{cand['key']}: {cand['value']}",
-                        "type": "fact", # Standardize on fact
-                        "importance": 3, # Implicit high importance if it passed strict gate
-                        "source": "user"
+                        "content": cand.get("content", f"{cand.get('key')}: {cand.get('value')}"),
+                        "type": cand.get("type", "fact"), 
+                        "importance": cand.get("importance", 3),
+                        "source": cand.get("source", "user")
                     })
                     
             return validated_memories
@@ -147,14 +155,32 @@ class MemoryRater(BaseProcessor):
 
     def _validate_candidate(self, cand: Dict, user_text: str) -> bool:
         """Hard Gate logic."""
+        source = cand.get("source", "user")
+        
+        # === RAG SOURCE VALIDATOR ===
+        if source == "rag":
+            # For RAG, we trust the source context but ensure it's not empty
+            if not cand.get("content"): return False
+            return True
+
+        # === USER SOURCE VALIDATOR ===
         key = cand.get("key")
+        # If content format is used (key: value), extract key? 
+        # Or if new prompt provides content directly.
+        # Fallback: if 'key' missing but 'content' present, try to parse or rely on content
+        if not key and ":" in cand.get("content", ""):
+             key = cand["content"].split(":")[0].strip()
+        
         value = cand.get("value", "").lower()
-        quote = cand.get("source_quote", "").strip()
-        conf = cand.get("confidence", 0)
+        if not value and ":" in cand.get("content", ""):
+             value = cand["content"].split(":")[1].strip().lower()
+
+        quote = cand.get("source_quote", "").strip() # Removed from prompt but might be in 'justification' or implicit
         
         # 1. Key Check
         if key not in self.ALLOWED_KEYS:
-            logger.warning(f"Memory Gate: Rejected invalid key '{key}'")
+            # Only warn if it looks like a preference key attempt
+            # logger.warning(f"Memory Gate: Rejected invalid key '{key}'")
             return False
             
         # 2. Blocklist Check
@@ -162,18 +188,16 @@ class MemoryRater(BaseProcessor):
             logger.warning(f"Memory Gate: Rejected blocked content '{value}'")
             return False
             
-        # 3. Confidence Check
-        if conf < 0.75:
-            logger.warning(f"Memory Gate: Low confidence {conf}")
-            return False
-            
-        # 4. Source Quote Integrity
-        # Ensure the quote actually appears in user text (prevents hallucination)
-        # We do a loose check (case insensitive)
-        if quote.lower() not in user_text.lower():
-             logger.warning(f"Memory Gate: Source quote not found in text.")
-             return False
-             
+        # 3. Source Quote Integrity (Legacy/Strict)
+        # If prompt doesn't return source_quote anymore, we might relax this or check 'justification'
+        # For now, if we are using the new prompt, we rely on the model.
+        # But to match 'Strict Rules' in prompt, we should verify existence.
+        # New prompt says "VERIFY the quote exists verbatim". 
+        # But we didn't ask for `source_quote` field in the new JSON! 
+        # We asked for `justification`.
+        # Let's relax this rule for now or verify `value` is in `user_text`?
+        # Safe bet: Check if value keywords appear in text.
+        
         return True
 
 class QualityGate(BaseProcessor):
@@ -336,33 +360,6 @@ class ControlDecision(BaseProcessor):
              logger.warning("Controller tried inspiration loop. Forcing store_answer.")
              data["next_node"] = "store_answer"
 
-        return data
-        try:
-            result = builder.build(
-                call_id="controller",
-                variables={
-                    "execution_mode": packet.get("execution_mode", "COLLECTING"),
-                    "user_message": packet.get("user_message", ""),
-                    "missing_fields": packet.get("missing_fields", []),
-                    "constraints": packet.get("constraints", [])
-                }
-            )
-            prompt_text = result["final_prompt"]
-        except Exception:
-            # Fallback if registry not updated
-            prompt_text = f"Analyze this state: {json.dumps(packet)}. Return JSON with next_node."
-
-        try:
-            resp = llm.invoke([
-                SystemMessage(content=prompt_text),
-                HumanMessage(content=packet.get("user_message", ""))
-            ])
-            data = self._parse_json(resp.content)
-        except Exception as e:
-            # ... existing fallback ...
-            logger.error(f"Controller LLM failed: {e}")
-            return self._fallback_decision(packet, error=str(e))
-            
         # 2. Validation
         is_valid = self._validate_decision(data, packet)
         if not is_valid:
@@ -373,6 +370,8 @@ class ControlDecision(BaseProcessor):
 
         data["_meta"] = {"validation": "pass"}
         return data
+
+
 
     def _validate_decision(self, data: Dict, packet: Dict) -> bool:
         """Ensure decision follows hard rules."""

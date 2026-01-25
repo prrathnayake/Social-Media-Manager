@@ -962,9 +962,13 @@ def build_graph(
                         if m.get('importance', 0) >= 1:
                             # DOUBLE CHECK: Explicitly force source='user'
                             # The rater model might hallucinate source.
+                            # ALLOW RAG PROMOTION
+                            # Use source from rater (user or rag)
+                            src = m.get('source', 'user')
+                            
                             organic_memory.add_memory(
                                 content=m['content'],
-                                source='user', # Force user source
+                                source=src,
                                 mem_type=m.get('type', 'fact'),
                                 importance=m.get('importance', 3),
                                 expires_at=None 
