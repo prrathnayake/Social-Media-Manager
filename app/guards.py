@@ -16,7 +16,8 @@ APPROVAL_TOKENS: Set[str] = {
     "yes", "yep", "yeah", "sure", "ok", "okay", "go", "do it",
     "confirm", "proceed", "execute", "go ahead", "generate now",
     "approved", "lgtm", "looks good", "ship it", "create it",
-    "use it", "use my prompt"
+    "use it", "use my prompt", "start generating", "generate image",
+    "you decide", "you can decide", "decide for me", "your call"
 }
 
 PLATFORM_TOKENS: Set[str] = {

@@ -250,6 +250,18 @@ def build_graph(
         """Central Brain: Decides next step and updates state mode."""
         user_input = state["user_input"]
         
+        # --- APPROVAL SIGNAL OVERRIDE (Pre-LLM) ---
+        from app.guards import is_approval
+        if is_approval(user_input):
+            # User gave explicit approval, latch intent and skip to execution
+            logger.info("Controller: Approval signal detected, latching intent to EXECUTE")
+            state["execution_mode"] = "EXECUTE"
+            state["intent_confirmed"] = True
+            state["route"] = "build_prompt"
+            state["approval_required"] = False
+            state["skip_nodes"] = ["research_gate", "inspiration_gate"]
+            return state
+        
         # Build Packet
         packet = build_decision_packet(state, user_input)
         
@@ -903,13 +915,13 @@ def build_graph(
                     try:
                         # 3. Usage Check (Tool invocation cost)
                         # We assume the tool itself or a wrapper handles specific costs (like PDF extraction).
-                        # Here we can charge a base 'Action' cost.
+                        # Here we can charge a base 'UTILITY_CALL' cost.
                         guard = UsageGuard(project_dir, user_id)
-                        guard.check_limit(UnitType.ACTION)
+                        guard.check_limit(UnitType.UTILITY_CALL)
                         
                         result = selected_tool.invoke(args)
                         
-                        guard.record_usage(UnitType.ACTION)
+                        guard.record_usage(UnitType.UTILITY_CALL)
                         
                     except QuotaExceededError as e:
                         result = f"Error: {str(e)}"
@@ -925,8 +937,17 @@ def build_graph(
                     except: pass
 
             except Exception as e:
-                logger.warning(f"Tool execution failed for {name}: {e}", exc_info=True)
-                result = f"Error executing {name}: {str(e)}"
+                error_type = type(e).__name__
+                # --- FATAL ERROR DETECTION (Non-Retryable) ---
+                fatal_errors = (AttributeError, TypeError, ImportError, SyntaxError, NameError)
+                if isinstance(e, fatal_errors):
+                    logger.error(f"FATAL: Tool {name} has code/config error: {e}")
+                    result = f"[FATAL ERROR] Tool system misconfigured: {error_type} - {str(e)}. Contact support."
+                    # Mark as non-retryable in state
+                    state["tool_fatal_error"] = True
+                else:
+                    logger.warning(f"Tool execution failed for {name}: {e}", exc_info=True)
+                    result = f"Error executing {name}: {str(e)}"
             
             execution_cache[call_id] = result
             tool_results.append(ToolMessage(tool_call_id=call_id, content=str(result), name=name))
