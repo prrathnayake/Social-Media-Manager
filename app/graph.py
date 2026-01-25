@@ -1091,13 +1091,13 @@ def build_graph(
         # STRICT FILTER: Only consider User Input + User Facts.
         # Do NOT rate assistant output to avoid pollution.
         
-        def run_rating():
+        async def run_rating():
             # Packet for rater
             conversation_snippet = f"User: {state['user_input']}" # Only User part!
             rag_context = state.get("retrieved_docs", "")
             
             try:
-                memories = memory_rater.run(conversation_snippet, rag_context)
+                memories = await memory_rater.run(conversation_snippet, rag_context)
                 if memories:
                     for m in memories:
                         if m.get('importance', 0) >= 1:
