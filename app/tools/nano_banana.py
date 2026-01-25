@@ -138,13 +138,23 @@ def generate_image(prompt: str, aspect_ratio: str = "1:1") -> str:
                 image_url = result_json["resultUrls"][0]
                 logger.info(f"[Nano Banana Pro] Success! Remote URL: {image_url}")
                 
+                logger.info(f"[Nano Banana Pro] Success! Remote URL: {image_url}")
+                
                 # 3. Download and Save Locally
                 try:
-                    os.makedirs(settings.assets_dir, exist_ok=True)
+                    from app.context import get_project_dir
+                    from app.naming import get_image_filename
                     
-                    # Generate filename from task_id
-                    filename = f"{task_id}.png"
-                    local_path = os.path.join(settings.assets_dir, filename)
+                    project_dir = get_project_dir() or settings.data_dir
+                    # If project_dir is just data/projects (root), maybe we want deeper? 
+                    # Assuming get_project_dir returns the specific project path "data/projects/001"
+                    
+                    assets_dir = os.path.join(project_dir, "assets")
+                    os.makedirs(assets_dir, exist_ok=True)
+                    
+                    # Generate filename from prompt + task_id
+                    filename = get_image_filename(prompt, task_id)
+                    local_path = os.path.join(assets_dir, filename)
                     
                     logger.info(f"[Nano Banana Pro] Downloading to {local_path}...")
                     img_resp = requests.get(image_url, stream=True, timeout=30)

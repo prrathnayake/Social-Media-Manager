@@ -150,6 +150,15 @@ class PromptRegistry:
             model_role="utility"
         ))
 
+        # --- SPECIAL UTILITIES ---
+        self.register(PromptSpec(
+            call_id="naming.chat_title",
+            blocks=["utility/naming_chat.md"],
+            required_vars=["summary", "recent_messages"],
+            context_policy=ContextPolicy.minimal(),
+            model_role="utility"
+        ))
+
         self.register(PromptSpec(
             call_id="pipeline.rating",
             blocks=["default/pipeline/processors.rate.md"],

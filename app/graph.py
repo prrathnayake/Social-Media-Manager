@@ -393,6 +393,36 @@ def build_graph(
             state["scratch"] = scratch
             
         logger.info(f"Controller Decision: {decision['next_node']} (Mode: {decision['execution_mode']})")
+        
+        # --- DYNAMIC CHAT RENAMING ---
+        # If we are executing or intent is latched, give the chat a real name if it's generic.
+        if decision.get("execution_mode") == "EXECUTE" or decision.get("intent_confirmed") or state.get("intent_confirmed"):
+             try:
+                 cid = state.get("conversation_id")
+                 from app.repositories import ChatManager
+                 from app.naming import generate_chat_title
+                 
+                 # Access closure variables project_dir, llms
+                 project_name = os.path.basename(project_dir)
+                 cm = ChatManager(project_name)
+                 chat_info = cm.get_chat(cid) # returns (id, name)
+                 
+                 if chat_info:
+                     current_name = chat_info[1]
+                     if current_name in ["Untitled Chat", "New Chat", "U n t i t l e d   C h a t"]:
+                         logger.info(f"Renaming generic chat: {current_name}")
+                         # Use last few messages for context
+                         recent_msgs = state.get("messages", [])[-6:]
+                         new_title = await generate_chat_title(
+                             state.get("summary", ""), 
+                             recent_msgs, 
+                             llms # Use LLMs from closure
+                         )
+                         cm.rename_chat(cid, new_title)
+                         logger.info(f"Renamed chat {cid} to '{new_title}'")
+             except Exception as e:
+                 logger.warning(f"Failed to auto-rename chat: {e}")
+                 
         return state
 
     # Hardcoded keyword → intent rules (deterministic routing)

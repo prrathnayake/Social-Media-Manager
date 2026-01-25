@@ -12,16 +12,16 @@ class MediaProcessor:
     def __init__(self):
         pass
 
-    def generate_media(self, prompt: str, media_type: str = "image") -> str:
+    def generate_media(self, prompt: str, media_type: str = "image", aspect_ratio: str = "1:1") -> str:
         """
         Generates media based on a prompt.
         """
-        logger.info(f"Processing media request: {media_type} - {prompt}")
+        logger.info(f"Processing media request: {media_type} - {prompt} ({aspect_ratio})")
         
         if media_type.lower() == "image":
             # Call Nano Banana tool
             try:
-                result_url = generate_image(prompt)
+                result_url = generate_image(prompt, aspect_ratio=aspect_ratio)
                 logger.info(f"Media generated: {result_url}")
                 return result_url
             except Exception as e:
