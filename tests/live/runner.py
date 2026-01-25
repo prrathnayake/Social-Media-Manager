@@ -5,9 +5,9 @@ Loads YAML scenario files and replays them through the real agent graph.
 Collects telemetry, artifacts, and generates reports.
 
 Usage:
-    python tests_live/runner.py --scenario logo_zyvrix_delegated
-    python tests_live/runner.py --suite smoke
-    python tests_live/runner.py --suite full
+    python tests/live/runner.py --scenario logo_zyvrix_delegated
+    python tests/live/runner.py --suite smoke
+    python tests/live/runner.py --suite full
 """
 import os
 import sys

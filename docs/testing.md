@@ -26,6 +26,16 @@ Run security compliance tests:
 pytest tests/test_security_critical.py
 ```
 
+### Live E2E Scenarios
+These run real (or mocked) multi-turn conversations through the graph using YAML definitions.
+```bash
+# Run a specific scenario (mock mode)
+python tests/live/runner.py --scenario simple_approval --mock
+
+# Run a live smoke suite
+python tests/live/runner.py --suite smoke
+```
+
 ---
 
 ## 2. Test Suite Organization
@@ -40,6 +50,7 @@ The `tests/` directory is organized by feature area:
 | `test_integration_graph.py` | **Integration** | Runs a simulated end-to-end conversation through the LangGraph nodes. |
 | `test_search_providers.py` | **Tools** | Mock-tests the Tavily/SerpAPI switch logic. |
 | `test_llm_system.py` | **Model Ops** | Verifies the Tiered LLM selector (`select_model`) picks the right tier. |
+| `tests/live/` | **Live E2E** | Runs multi-turn logic scenarios (YAML based) to catch complex regression in conversational flow. |
 
 ## 3. Writing New Tests
 
