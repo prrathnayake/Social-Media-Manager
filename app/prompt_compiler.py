@@ -285,6 +285,7 @@ class PromptBuilder:
                 "blocks_used": files_used,
                 "variables_used": list(final_vars.keys()),
                 "prompt_hash": prompt_hash,
+                "raw_prompt": final_prompt,
                 "token_estimate": len(final_prompt) // 4,  # Rough estimate
                 "policy_id": spec.context_policy.__class__.__name__ if spec.context_policy else "None"
             }

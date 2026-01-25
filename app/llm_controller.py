@@ -31,7 +31,8 @@ def _log_call(call_id: str, prompt: str, response: str, meta: Dict[str, Any]):
         "timestamp": datetime.now().isoformat(),
         "call_id": call_id,
         "prompt_hash": hashlib.md5(prompt.encode()).hexdigest()[:12],
-        "response_preview": response[:100] + "..." if len(response) > 100 else response,
+        "raw_prompt": prompt,
+        "response_full": response,
         "tokens_est": len(prompt) // 4,
         "meta": meta
     }
@@ -128,9 +129,22 @@ async def run_llm(
         response_msg = await executable.ainvoke(input_msgs)
     
     # 4. Guardrails (No-Clarify)
-    if response_msg.content:
-        if "No saved choices found" not in final_vars.get("resolved_choices", ""):
-            if "?" in response_msg.content or "clarify" in response_msg.content.lower():
+    # Only enforce on content generation calls, not utility or classification logic
+    NO_CLARIFY_TARGETS = ["agent.system", "hooks.generate"]
+    
+    if call_id in NO_CLARIFY_TARGETS and response_msg.content:
+        # Check if we successfully injected resolved choices
+        resolved = final_vars.get("resolved_choices", "")
+        has_preferences = "Using saved preference" in resolved or "Using saved standard setup" in resolved
+        
+        if has_preferences:
+            # Stricter check: Only block if it asks a question AND mentions "preferences" or "clarify"
+            # This prevents blocking valid rhetoric or simple questions.
+            content_lower = response_msg.content.lower()
+            is_questioning = "?" in response_msg.content
+            is_stalling = "clarify" in content_lower or "preference" in content_lower or "choice" in content_lower
+            
+            if is_questioning and is_stalling:
                  logger.warning("Clarification detected despite resolved choices. Regenerating...")
                  response_msg = AIMessage(content="[REGENERATED] I've used your standard preferences to prepare this content.")
                  meta["guardrail_triggered"] = True
