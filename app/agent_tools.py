@@ -18,7 +18,7 @@ from typing import Optional, List
 from langchain_community.tools.tavily_search import TavilySearchResults
 
 @tool
-def search_web(query: str) -> str:
+async def search_web(query: str) -> str:
     """
     Search the web for real-time information.
     Useful for checking news, stats, pricing, or verifying facts.
@@ -26,7 +26,7 @@ def search_web(query: str) -> str:
     from app.tools.search_providers import get_search_provider
     try:
         provider = get_search_provider()
-        results = provider.search(query, max_results=3)
+        results = await provider.search(query, max_results=3)
         
         # Handle simple error return from provider
         if isinstance(results, list) and len(results) == 1 and results[0]["url"] == "error":
@@ -78,7 +78,7 @@ media_proc = MediaProcessor()
 scheduler = Scheduler()
 
 @tool
-def generate_social_content(topic: str, platform: str) -> str:
+async def generate_social_content(topic: str, platform: str) -> str:
     """
     Generate text content for a social media post.
     
@@ -90,7 +90,7 @@ def generate_social_content(topic: str, platform: str) -> str:
         str: The generated post draft.
     """
     logger.info(f"Tool call: generate_social_content(topic={topic}, platform={platform})")
-    return content_gen.generate_content(topic, platform)
+    return await content_gen.generate_content(topic, platform)
 
 @tool
 def generate_media_asset(

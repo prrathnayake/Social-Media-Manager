@@ -140,7 +140,7 @@ def make_rag_search_tool(rag: ProjectRAG):
         A LangChain Tool object that can be:
         - Added to the LLM's tool list via bind_tools()
         - Called by the LLM during conversation
-        - Invoked manually with .invoke({"query": "..."})
+        - Invoked manually with .run_sync({"query": "..."})
         
         The tool function signature is: search_project_docs(query: str) -> str
     
@@ -148,7 +148,7 @@ def make_rag_search_tool(rag: ProjectRAG):
         >>> rag = ProjectRAG("data/projects/myproj", api_key)
         >>> search_tool = make_rag_search_tool(rag)
         >>> # search_tool can now be added to LLM tools
-        >>> result = search_tool.invoke({"query": "Python decorators"})
+        >>> result = search_tool.run_sync({"query": "Python decorators"})
     """
     @tool
     def search_project_docs(query: str) -> str:
@@ -188,7 +188,7 @@ def make_rag_search_tool(rag: ProjectRAG):
         
         Example:
             >>> tool = make_rag_search_tool(rag_instance)
-            >>> result = tool.invoke({"query": "Python decorators"})
+            >>> result = tool.run_sync({"query": "Python decorators"})
             >>> # Returns: "[1] source=cli\nPython decorators are functions..."
         """
         logger.debug(f"RAG search tool called with query: '{query[:50]}...'")

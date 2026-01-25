@@ -208,8 +208,8 @@ def build_graph(
     
     from app.scope import ScopeGuardian
     from app.security import audit_log
-    # ScopeGuardian still expects single LLM (T0)
-    guardian = ScopeGuardian(llms.t0)
+    # ScopeGuardian now handles tiered LLM selection internally via run_llm
+    guardian = ScopeGuardian(llms)
     
     # automated memory only - no manual tools
     # if organic_memory:
@@ -246,7 +246,7 @@ def build_graph(
 
     # --- NODES ---
     
-    def control_decision_node(state: State) -> State:
+    async def control_decision_node(state: State) -> State:
         """Central Brain: Decides next step and updates state mode."""
         user_input = state["user_input"]
         
@@ -289,7 +289,7 @@ def build_graph(
             # Get last question from scratch or messages
             last_question = state.get("scratch", {}).get("next_questions", [""])[0] if state.get("scratch", {}).get("next_questions") else ""
             
-            clarification = clarifier.run(
+            clarification = await clarifier.run(
                 user_text=user_input,
                 last_question=last_question,
                 current_intent=state.get("detected_intent", "")
@@ -349,7 +349,7 @@ def build_graph(
         
         # Run Controller
         emit("respond", "Deciding next step...")
-        decision = controller.run(packet)
+        decision = await controller.run(packet)
         
         # Extract Meta
         meta = decision.pop("_meta", {})
@@ -446,7 +446,7 @@ def build_graph(
                 return p
         return None
 
-    def scope_node(state: State) -> State:
+    async def scope_node(state: State) -> State:
         # Intent Latch: Skip re-classification if intent already confirmed
         if state.get("intent_confirmed", False):
             logger.info("Intent already confirmed, skipping scope guard")
@@ -544,7 +544,7 @@ def build_graph(
         
         # 4. Fall back to LLM classification
         emit("respond", "Checking task scope...")
-        result = guardian.classify(state["user_input"])
+        result = await guardian.classify(state["user_input"])
         state["scope_data"] = result
         
         # If this is an image intent with platform, auto-confirm
@@ -659,7 +659,7 @@ def build_graph(
             
         return state
 
-    def research_gate_node(state: State) -> State:
+    async def research_gate_node(state: State) -> State:
         emit("respond", "Checking if research is needed...")
         
         # Increment research attempts counter
@@ -667,7 +667,7 @@ def build_graph(
         
         try:
             context = f"Project: {project_dir}\nSummary: {state.get('summary', '')}"
-            result = research_gate.run(state["user_input"], context)
+            result = await research_gate.run(state["user_input"], context)
             
             state["needs_research"] = result.get("needs_research", False)
             state["research_queries"] = result.get("queries", [])
@@ -679,12 +679,13 @@ def build_graph(
         state["research_done"] = True
         return state
 
-    def research_collect_node(state: State) -> State:
+    async def research_collect_node(state: State) -> State:
         queries = state.get("research_queries", [])[:5]
         if not queries: return state
         
         # --- USAGE GUARD: RESEARCH RUN ---
         try:
+            from app.usage import UsageGuard, UnitType, QuotaExceededError
             guard = UsageGuard(project_dir)
             guard.check_limit(UnitType.RESEARCH_RUN)
             guard.record_usage(UnitType.RESEARCH_RUN)
@@ -695,32 +696,28 @@ def build_graph(
         # ---------------------------------
             
         emit("tool", f"Researching {len(queries)} terms in parallel...")
-        raw_facts = []
         
-        def run_search(q):
+        import asyncio
+        async def run_search(q):
             try:
-               emit("tool", f"Searching: {q}") 
-               res = search_web.invoke({"query": q})
-               return f"Query: {q}\nResults:\n{res}"
+                emit("tool", f"Searching: {q}") 
+                res = await search_web.ainvoke({"query": q})
+                return f"Query: {q}\nResults:\n{res}"
             except Exception as e:
-               logger.warning(f"Search failed for {q}: {e}")
-               return f"Query: {q}\nError: {e}"
+                logger.warning(f"Search failed for {q}: {e}")
+                return f"Query: {q}\nError: {e}"
 
-        with ThreadPoolExecutor(max_workers=5) as executor:
-            futures = {executor.submit(run_search, q): q for q in queries}
-            for future in as_completed(futures):
-                raw_facts.append(future.result())
-        
+        raw_facts = await asyncio.gather(*[run_search(q) for q in queries])
         state["research_facts"] = "\n\n".join(raw_facts)
         return state
 
-    def synthesize_facts_node(state: State) -> State:
+    async def synthesize_facts_node(state: State) -> State:
         facts = state.get("research_facts", "")
         if not facts: return state
         
         emit("respond", "Verifying and synthesizing facts...")
         try:
-            result = fact_synthesizer.run(facts)
+            result = await fact_synthesizer.run(facts)
             notes = result.get("verified_notes", [])
             md_notes = "\n".join([f"- {n['note']} (Source: {', '.join(n.get('sources', []))})" for n in notes])
             state["verified_notes"] = md_notes
@@ -729,7 +726,7 @@ def build_graph(
             state["verified_notes"] = ""
         return state
 
-    def inspiration_gate_node(state: State) -> State:
+    async def inspiration_gate_node(state: State) -> State:
         # Loop Prevention: If already done, skip
         if state.get("inspiration_done"):
              logger.info("Inspiration gate skipped (already done)")
@@ -739,7 +736,7 @@ def build_graph(
         emit("respond", "Checking for design inspiration...")
         try:
             context = f"Summary: {state.get('summary', '')}"
-            result = inspiration_gate.run(state["user_input"], context)
+            result = await inspiration_gate.run(state["user_input"], context)
             
             state["needs_inspiration"] = result.get("needs_inspiration", False)
             state["inspiration_queries"] = result.get("queries", [])
@@ -751,37 +748,33 @@ def build_graph(
         state["inspiration_done"] = True
         return state
 
-    def inspiration_collect_node(state: State) -> State:
+    async def inspiration_collect_node(state: State) -> State:
         queries = state.get("inspiration_queries", [])[:5]
         if not queries: return state
         
         emit("tool", f"Finding inspiration ({len(queries)} sources)...")
-        samples = []
         
-        def run_search(q):
+        import asyncio
+        async def run_search(q):
             try:
-               emit("tool", f"Browsing: {q}")
-               res = search_web.invoke({"query": q})
-               return f"Query: {q}\nResults:\n{res}"
-            except Exception:
-               return ""
+                emit("tool", f"Browsing: {q}")
+                res = await search_web.ainvoke({"query": q})
+                return f"Query: {q}\nResults:\n{res}"
+            except Exception as e:
+                logger.error(f"Inspiration search failed for {q}: {e}")
+                return ""
 
-        with ThreadPoolExecutor(max_workers=5) as executor:
-            futures = {executor.submit(run_search, q): q for q in queries}
-            for future in as_completed(futures):
-                res = future.result()
-                if res: samples.append(res)
-                
-        state["inspiration_samples"] = "\n\n".join(samples)
+        results = await asyncio.gather(*[run_search(q) for q in queries])
+        state["inspiration_samples"] = "\n\n".join([r for r in results if r])
         return state
 
-    def extract_patterns_node(state: State) -> State:
+    async def extract_patterns_node(state: State) -> State:
         samples = state.get("inspiration_samples", "")
         if not samples: return state
         
         emit("respond", "Extracting design patterns...")
         try:
-            result = pattern_extractor.run(samples)
+            result = await pattern_extractor.run(samples)
             patterns = []
             if result.get("hook_templates"):
                 patterns.append("## Hook Templates\n" + "\n".join(f"- {x}" for x in result["hook_templates"]))
@@ -879,7 +872,7 @@ def build_graph(
             # Fail gracefully by providing a basic error prompt
             return {"messages": [HumanMessage(content=state["user_input"])]}
 
-    def generate_node(state: State) -> State:
+    async def generate_node(state: State) -> State:
         """Execute the LLM with current messages."""
         logger.debug("Generating response")
         
@@ -911,16 +904,25 @@ def build_graph(
         llm_executable = selected_llm.bind_tools(tools)
         
         try:
-            messages = state["messages"]
-            response = llm_executable.invoke(messages)
-            return {"messages": [response]}
+            from app.llm_controller import run_llm
+            response_msg, meta = await run_llm(
+                call_id="agent.system", # Or hooks.generate?
+                variables={
+                    "user_input": state["user_input"],
+                    "state": state
+                },
+                messages=state["messages"],
+                tools=tools, # Pass tools for binding
+                packet=packet
+            )
+            return {"messages": [response_msg]}
         except Exception as e:
             logger.error(f"LLM generation failed: {e}", exc_info=True)
             return {"messages": [AIMessage(content="I encountered an error while processing your request.")]}
 
     MAX_TOOL_STEPS = 5
     
-    def run_tools_node(state: State) -> State:
+    async def run_tools_node(state: State) -> State:
         """Execute selected tools."""
         last_message = state["messages"][-1]
         if not isinstance(last_message, AIMessage) or not last_message.tool_calls:
@@ -995,7 +997,7 @@ def build_graph(
                         guard = UsageGuard(project_dir, user_id)
                         guard.check_limit(UnitType.UTILITY_CALL)
                         
-                        result = selected_tool.invoke(args)
+                        result = await selected_tool.ainvoke(args)
                         
                         guard.record_usage(UnitType.UTILITY_CALL)
                         
@@ -1061,7 +1063,7 @@ def build_graph(
             logger.error(f"Error persisting: {e}", exc_info=True)
         return state
     
-    def rate_memory_node(state: State) -> State:
+    async def rate_memory_node(state: State) -> State:
         if not organic_memory: return state
         
         # CRITICAL GATE: Only save memory after successful EXECUTION.
@@ -1101,34 +1103,33 @@ def build_graph(
             except Exception as e:
                 logger.warning(f"Memory rating failed: {e}")
         
-        import threading
-        t = threading.Thread(target=run_rating)
-        t.start()
-        t.join()
+        await run_rating()
         return state
 
-    def maybe_summarize_node(state: State) -> State:
+    async def maybe_summarize_node(state: State) -> State:
         cid = state["conversation_id"]
-        def run_summary():
-            try:
-                full = store.get_full_text(cid)
-                if len(full) >= summary_trigger_chars:
-                    emit("memory", "Updating conversation summary")
-                    # Use centralized prompt
-                    base_prompt = get_summarize_prompt()
-                    prompt = f"{base_prompt}\n\nCONVERSATION:\n{full}"
-                    res = utility_llm.invoke([SystemMessage(content=prompt)])
-                    store.set_summary(cid, res.content)
-            except: pass
+        try:
+            full = store.get_full_text(cid)
+            if len(full) >= summary_trigger_chars:
+                emit("memory", "Updating conversation summary")
+                # Use centralized prompt
+                base_prompt = get_summarize_prompt()
+                prompt = f"{base_prompt}\n\nCONVERSATION:\n{full}"
+                
+                from app.llm_controller import run_llm
+                res_msg, _ = await run_llm(
+                    call_id="memory.summarize", # Ensure this spec exists or use default
+                    variables={"prompt": prompt},
+                    messages=[SystemMessage(content=prompt)]
+                )
+                store.set_summary(cid, res_msg.content)
+        except Exception as e:
+            logger.warning(f"Summary failed: {e}")
             
-        import threading
-        t = threading.Thread(target=run_summary)
-        t.start()
-        t.join()
         return state
 
     # QA Gate Node
-    def qa_gate_node(state: State) -> State:
+    async def qa_gate_node(state: State) -> State:
         # Only run in EXECUTE mode
         if state.get("execution_mode") != "EXECUTE":
             return state
@@ -1139,7 +1140,7 @@ def build_graph(
         
         context = f"Plan: {json.dumps(state.get('plan', {}))}\nConstraints: {json.dumps(state.get('facts_user', {}))}"
         try:
-            res = qa.run(state["user_input"], context, packet={"execution_mode": "EXECUTE"}) # Pass packet for tier selection if needed
+            res = await qa.run(state["user_input"], context) 
             if not res.get("pass", True):
                 # Failed QA
                 fixes = "\n".join([f"- {f}" for f in res.get("fixes", [])])

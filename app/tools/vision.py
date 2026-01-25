@@ -15,7 +15,7 @@ def encode_image(image_path: str) -> str:
         return base64.b64encode(image_file.read()).decode('utf-8')
 
 @tool(description="Analyze an image file and answer questions about it. Provide the absolute file path.")
-def analyze_image(file_path: str, query: str = "Describe this image in detail.") -> str:
+async def analyze_image(file_path: str, query: str = "Describe this image in detail.") -> str:
     """
     Analyze an attached image file.
     
@@ -23,6 +23,7 @@ def analyze_image(file_path: str, query: str = "Describe this image in detail.")
         file_path: Absolute path to the image file OR a web URL (http/https).
         query: Specific question or instruction for analysis.
     """
+    from app.llm_controller import run_llm
     is_url = file_path.startswith("http://") or file_path.startswith("https://")
     final_path = file_path
 
@@ -63,15 +64,7 @@ def analyze_image(file_path: str, query: str = "Describe this image in detail.")
                 },
             }
         
-        # 2. Invoke Vision Model (Must be GPT-4o or similar)
-        # We use a dedicated instance to ensure vision capability regardless of main specific setting
-        vision_llm = ChatOpenAI(
-            api_key=settings.openai_api_key,
-            model="gpt-4o", 
-            temperature=0.2,
-            max_tokens=500
-        )
-        
+        # 2. Invoke Vision Model via Gateway
         message = HumanMessage(
             content=[
                 {"type": "text", "text": query},
@@ -79,8 +72,12 @@ def analyze_image(file_path: str, query: str = "Describe this image in detail.")
             ]
         )
         
-        response = vision_llm.invoke([message])
-        return response.content
+        resp_msg, _ = await run_llm(
+            call_id="vision.analyze",
+            variables={"query": query},
+            messages=[message]
+        )
+        return resp_msg.content
         
     except Exception as e:
         return f"Error analyzing image: {str(e)}"

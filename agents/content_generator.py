@@ -7,6 +7,7 @@ from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
 from app.config import settings
 from app.logger import get_logger
+from app.llm_controller import run_llm
 from memory.preferences import PreferencesManager
 
 logger = get_logger()
@@ -18,15 +19,10 @@ class ContentGenerator:
         
     @property
     def llm(self):
-        if self._llm is None:
-            self._llm = ChatOpenAI(
-                api_key=settings.openai_api_key,
-                model=settings.model,
-                temperature=0.7
-            )
-        return self._llm
+        # We now use run_llm which manages its own LLM instances
+        return None
 
-    def generate_content(self, topic: str, platform: str) -> str:
+    async def generate_content(self, topic: str, platform: str) -> str:
         """
         Generates content for a specific topic and platform using templates and preferences.
         """
@@ -78,11 +74,21 @@ class ContentGenerator:
         logger.info(f"Constructed Prompt: {formatted_prompt}")
 
         try:
-            response = self.llm.invoke([
-                SystemMessage(content=f"You are a social media content expert. Tone: {tone}"),
-                HumanMessage(content=formatted_prompt)
-            ])
-            content = response.content
+            resp_msg, _ = await run_llm(
+                call_id="hooks.generate", # Unified spec for content generation
+                variables={
+                    "platform": platform,
+                    "topic": topic,
+                    "tone": tone,
+                    "hashtags": hashtags,
+                    "prompt": formatted_prompt
+                },
+                messages=[
+                    SystemMessage(content=f"You are a social media content expert. Tone: {tone}"),
+                    HumanMessage(content=formatted_prompt)
+                ]
+            )
+            content = resp_msg.content
             logger.info(f"Generated content length: {len(content)}")
             return content
         except Exception as e:

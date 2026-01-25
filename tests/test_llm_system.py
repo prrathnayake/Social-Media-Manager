@@ -29,9 +29,9 @@ def mock_usage_guard():
 async def test_run_llm_success(mock_registry):
     vars = {"topic": "AI", "audience": "Devs", "goal": "Viral", "count": "3", "format": "Text"}
     
-    text, meta = await run_llm("test.social_gen", vars)
+    resp_msg, meta = await run_llm("test.social_gen", vars)
     
-    assert "Hook" in text # Mock model return
+    assert "Hook" in resp_msg.content # Mock model return
     assert meta["call_id"] == "test.social_gen"
     assert "memory_ids_used" in meta
 
@@ -41,7 +41,7 @@ async def test_memory_domain_filtering(mock_registry):
     # test.social_gen only uses ["style"]
     
     vars = {"topic": "AI", "audience": "Devs", "goal": "Viral", "count": "3", "format": "Text"}
-    text, meta = await run_llm("test.social_gen", vars)
+    resp_msg, meta = await run_llm("test.social_gen", vars)
     
     # We can inspect the prompt via a slight hack or assuming run_llm logged it? 
     # Better: Inspect what `resolver` returned? 
@@ -58,7 +58,7 @@ async def test_memory_domain_filtering(mock_registry):
 async def test_resolved_choices_trigger(mock_registry):
     # Test "use my previous choices" injection
     vars = {"topic": "AI", "audience": "Devs", "goal": "Viral", "user_query": "Use my previous choices for this", "count": "3", "format": "Text"}
-    text, meta = await run_llm("test.social_gen", vars)
+    resp_msg, meta = await run_llm("test.social_gen", vars)
     
     # Resolver should have injected "Using saved standard setup..."
     # We can't see the prompt here easily without exposing it.
@@ -75,7 +75,7 @@ async def test_no_clarify_guardrail(mock_registry, monkeypatch):
     vars = {"topic": "AI", "audience": "Devs", "goal": "Viral", "user_query": "Use my previous choices", "count": "3", "format": "Text"}
     # This invokes "Standard Setup" -> Resolved Choices Present -> Guardrail Active
     
-    text, meta = await run_llm("test.social_gen", vars)
+    resp_msg, meta = await run_llm("test.social_gen", vars)
     
-    assert "[REGENERATED]" in text
+    assert "[REGENERATED]" in resp_msg.content
     assert meta.get("guardrail_triggered") is True

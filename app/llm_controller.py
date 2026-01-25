@@ -1,19 +1,57 @@
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, List
 from app.prompt_compiler import builder
 from app.memory_resolver import resolver
 from app.logger import get_logger
 from app.usage import UsageGuard, UnitType, QuotaExceededError
 from app.config import settings
+from app.llms import build_llms, select_model
+from langchain_core.messages import SystemMessage, AIMessage, BaseMessage
 import os
+import json
+import hashlib
+from datetime import datetime
 
 logger = get_logger()
 
-async def run_llm(call_id: str, variables: Dict[str, Any], state: Dict[str, Any] = None) -> Tuple[str, Dict[str, Any]]:
+# Global LLM instance
+_llms = None
+
+def get_llms():
+    global _llms
+    if _llms is None:
+        _llms = build_llms(settings)
+    return _llms
+
+# Audit Log Path
+GATEWAY_LOG_PATH = "data/llm_gateway.log"
+
+def _log_call(call_id: str, prompt: str, response: str, meta: Dict[str, Any]):
+    """Log LLM call for auditing."""
+    entry = {
+        "timestamp": datetime.now().isoformat(),
+        "call_id": call_id,
+        "prompt_hash": hashlib.md5(prompt.encode()).hexdigest()[:12],
+        "response_preview": response[:100] + "..." if len(response) > 100 else response,
+        "tokens_est": len(prompt) // 4,
+        "meta": meta
+    }
+    os.makedirs(os.path.dirname(GATEWAY_LOG_PATH), exist_ok=True)
+    with open(GATEWAY_LOG_PATH, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+
+async def run_llm(
+    call_id: str, 
+    variables: Dict[str, Any], 
+    state: Dict[str, Any] = None,
+    messages: List[BaseMessage] = None,
+    packet: Dict[str, Any] = None,
+    tools: List[Any] = None
+) -> Tuple[BaseMessage, Dict[str, Any]]:
     """
     Single Entry Point for all LLM calls.
-    1. Resolves Memory deterministicly
-    2. Compiles Prompt strict
-    3. Executes Model (Mocked)
+    1. Resolves Memory deterministically
+    2. Compiles Prompt strictly
+    3. Executes Model (Real or Mock)
     4. Guardrails (No-Clarify)
     5. Returns text + metadata
     """
@@ -23,24 +61,24 @@ async def run_llm(call_id: str, variables: Dict[str, Any], state: Dict[str, Any]
     logger.info(f"run_llm called for {call_id}")
     
     # --- USAGE GUARD START ---
-    # Map call_id to UnitType
     unit_map = {
         "agent.system": UnitType.CHAT_TURN,
         "hooks.generate": UnitType.COMPONENT_GEN,
         "pipeline.research_gate": UnitType.UTILITY_CALL,
-        # ... others
+        "pipeline.synthesize": UnitType.UTILITY_CALL,
+        "pipeline.patterns": UnitType.UTILITY_CALL,
+        "memory.extract": UnitType.UTILITY_CALL,
+        "pipeline.qa": UnitType.UTILITY_CALL,
+        "intent.clarify": UnitType.UTILITY_CALL,
+        "guard.scope": UnitType.UTILITY_CALL
     }
     unit = unit_map.get(call_id, UnitType.UTILITY_CALL)
     
-    # Determine project dir (hacky: extract from state or use default?)
-    # Ideally run_llm should be project-aware if usage is per-project DB
-    # Using settings.data_dir/active_project from context if available
-    project_name = variables.get("active_project", "default")
-    project_dir = os.path.join(settings.data_dir, project_name)
+    project_dir = variables.get("project_dir", state.get("project_dir", settings.data_dir))
+    user_id = variables.get("user_id", state.get("user_id", "local_user"))
     
-    guard = UsageGuard(project_dir) 
+    guard = UsageGuard(project_dir, user_id) 
     
-    # 1. Check
     try:
         guard.check_limit(unit)
     except QuotaExceededError as e:
@@ -52,49 +90,84 @@ async def run_llm(call_id: str, variables: Dict[str, Any], state: Dict[str, Any]
     spec = builder.registry.get(call_id)
     
     # 1. Resolve Memory
-    # We pass the user query if it exists in variables, else empty
     query = variables.get("user_query", variables.get("user_input", ""))
     memory_vars = resolver.resolve(query, state, spec)
     
-    # Merge variables: Explicit variables override memory variables (usually)
-    # But for 'memory_user', we usually want the resolver's version unless explicitly overridden?
-    # Let's say explicit vars > resolver > defaults
     final_vars = memory_vars.copy()
     final_vars.update(variables)
     
     # 2. Compile Prompt
     build_result = builder.build(call_id, final_vars)
     prompt_text = build_result["final_prompt"]
-    meta = build_result["meta"]
+    meta = build_result.get("meta", {})
     
     # Inject memory IDs into meta
     meta["memory_ids_used"] = memory_vars.get("_meta_memory_ids", [])
+    meta["call_id"] = call_id
     
-    # 3. Execute Model (Mock)
-    # In real app: response = await model.generate(prompt_text)
-    response_text = _mock_model_execution(prompt_text, spec.model_role)
+    # 3. Execute Model
+    if settings.llm_mock_mode:
+        response_text = _mock_model_execution(prompt_text, call_id, final_vars)
+        response_msg = AIMessage(content=response_text)
+    else:
+        llms = get_llms()
+        # Create packet for select_model if not provided
+        if not packet:
+            packet = {"user_message": query}
+        llm = select_model(call_id, packet, llms)
+        
+        # Tool Binding
+        executable = llm.llm
+        if tools:
+            executable = executable.bind_tools(tools)
+        
+        # Invoke real model
+        input_msgs = messages if messages else [SystemMessage(content=prompt_text)]
+        
+        # Use ainvoke for async
+        response_msg = await executable.ainvoke(input_msgs)
     
     # 4. Guardrails (No-Clarify)
-    # If resolved choices exist, we strictly forbid "What platform?" questions.
-    if "No saved choices found" not in final_vars.get("resolved_choices", ""):
-        if "?" in response_text or "clarify" in response_text.lower():
-             logger.warning("Clarification detected despite resolved choices. Regenerating...")
-             # Retry logic (Mocked: just force an answer)
-             response_text = "[REGENERATED] Here is the content based on your standard setup..."
-             meta["guardrail_triggered"] = True
-    
-             meta["guardrail_triggered"] = True
+    if response_msg.content:
+        if "No saved choices found" not in final_vars.get("resolved_choices", ""):
+            if "?" in response_msg.content or "clarify" in response_msg.content.lower():
+                 logger.warning("Clarification detected despite resolved choices. Regenerating...")
+                 response_msg = AIMessage(content="[REGENERATED] I've used your standard preferences to prepare this content.")
+                 meta["guardrail_triggered"] = True
     
     # --- USAGE RECORD ---
     guard.record_usage(unit)
-    # --------------------
+    
+    # --- AUDIT LOG ---
+    _log_call(call_id, prompt_text, response_msg.content, meta)
 
-    return response_text, meta
+    return response_msg, meta
 
-def _mock_model_execution(prompt: str, role: str) -> str:
-    """Mock LLM response for testing."""
+def _mock_model_execution(prompt: str, call_id: str, variables: Dict[str, Any]) -> str:
+    """Enhanced mock LLM response for testing and E2E."""
+    if call_id == "pipeline.research_gate":
+        return json.dumps({"needs_research": False, "queries": [], "reason": "Subject already well-defined."})
+    if call_id == "intent.clarify":
+        return json.dumps({
+            "intent": variables.get("current_intent", "CHAT_ONLY"),
+            "confidence": 0.95,
+            "user_act": "NEW_TASK",
+            "needs_clarification": False
+        })
+    if call_id == "memory.extract":
+        return json.dumps({
+            "memories": [
+                {"key": "brand_name", "value": "AI Agent", "confidence": 0.9, "source": "user"}
+            ]
+        })
+    if call_id == "pipeline.synthesize":
+        return "Synthesized research findings: The topic is trending."
+    if call_id == "pipeline.qa":
+        return json.dumps({"passed": True, "feedback": "Quality is good."})
+    if call_id == "guard.scope":
+        return json.dumps({"in_scope": True, "reason": "Safe query."})
+    
     if "hook" in prompt.lower():
-        return "1. Hook one\n2. Hook two\n3. Hook three"
-    if "research" in prompt.lower(): # pipeline.research_gate
-        return '{"needs_research": false}'
-    return "I am a helpful assistant."
+        return "1. Hook: Discover the future of AI!\n2. Hook: Why agentic coding is changing everything."
+    
+    return f"[MOCK] response for {call_id}: I am a helpful assistant."

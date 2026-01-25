@@ -9,6 +9,7 @@ from app.logger import get_logger
 logger = get_logger()
 
 from app.llms import LLMs, select_model
+from app.llm_controller import run_llm
 
 class BaseProcessor:
     def __init__(self, llms: LLMs):
@@ -59,15 +60,13 @@ class IntentClarifier(BaseProcessor):
     Only runs when ambiguity is detected.
     """
     
-    def run(self, user_text: str, last_question: str = "", 
+    async def run(self, user_text: str, last_question: str = "", 
             current_intent: str = "", memory_keys: List[str] = None) -> Dict[str, Any]:
         """
         Classify user message and extract mapped answer if applicable.
         Returns: {intent, confidence, user_act, mapped_answer, needs_clarification, clarifying_question}
         """
-        llm = self.llms.t0  # Use fastest model for this utility call
-        
-        result = builder.build(
+        response_msg, meta = await run_llm(
             call_id="intent.clarify",
             variables={
                 "user_text": user_text[:500],  # Truncate for safety
@@ -78,11 +77,7 @@ class IntentClarifier(BaseProcessor):
             }
         )
         
-        resp = llm.invoke([
-            SystemMessage(content=result["final_prompt"])
-        ])
-        
-        parsed = self._parse_json(resp.content)
+        parsed = self._parse_json(response_msg.content)
         
         # Validate required fields with defaults
         return {
@@ -95,74 +90,46 @@ class IntentClarifier(BaseProcessor):
         }
 
 class ResearchGate(BaseProcessor):
-    def run(self, user_request: str, context: str = "") -> Dict[str, Any]:
-        # T0 default check via select_model if needed, or simple default.
-        # Plan says: research_gate -> T0
-        # We can just use self.llms.t0
-        llm = self.llms.t0
-        
-        result = builder.build(
+    async def run(self, user_request: str, context: str = "") -> Dict[str, Any]:
+        response_msg, meta = await run_llm(
             call_id="pipeline.research_gate",
             variables={
                 "user_input": user_request,
                 "context": context
             }
         )
-        resp = llm.invoke([
-            SystemMessage(content=result["final_prompt"])
-        ])
-        return self._parse_json(resp.content)
+        return self._parse_json(response_msg.content)
 
 class InspirationGate(BaseProcessor):
-    def run(self, user_request: str, context: str = "") -> Dict[str, Any]:
-        # Gate -> T0 generally
-        llm = self.llms.t0
-        result = builder.build(
+    async def run(self, user_request: str, context: str = "") -> Dict[str, Any]:
+        response_msg, meta = await run_llm(
             call_id="pipeline.inspiration_gate",
             variables={
                 "user_input": user_request,
                 "context": context
             }
         )
-        resp = llm.invoke([
-            SystemMessage(content=result["final_prompt"])
-        ])
-        return self._parse_json(resp.content)
+        return self._parse_json(response_msg.content)
 
 class FactSynthesizer(BaseProcessor):
-    def run(self, search_results: str, packet: Dict[str, Any] = None) -> Dict[str, Any]:
-        # Synthesize -> T1 usually, maybe T2
-        # Use simple logic or select_model if we pass packet
-        if packet:
-            llm = select_model("synthesize", packet, self.llms)
-        else:
-            llm = self.llms.t1
-            
-        result = builder.build(
+    async def run(self, search_results: str) -> Dict[str, Any]:
+        response_msg, meta = await run_llm(
             call_id="pipeline.synthesize",
             variables={
                 "facts": search_results
             }
         )
-        resp = llm.invoke([
-            SystemMessage(content=result["final_prompt"])
-        ])
-        return self._parse_json(resp.content)
+        return self._parse_json(response_msg.content)
 
 class PatternExtractor(BaseProcessor):
-    def run(self, samples: str) -> Dict[str, Any]:
-        # T0/T1
-        llm = self.llms.t0
-        result = builder.build(
+    async def run(self, samples: str) -> Dict[str, Any]:
+        response_msg, meta = await run_llm(
             call_id="pipeline.patterns",
             variables={
                 "content_samples": samples
             }
         )
-        resp = llm.invoke([
-            SystemMessage(content=result["final_prompt"])
-        ])
-        return self._parse_json(resp.content)
+        return self._parse_json(response_msg.content)
 
 class MemoryRater(BaseProcessor):
     ALLOWED_KEYS = {
@@ -175,17 +142,11 @@ class MemoryRater(BaseProcessor):
         "timeline", "plan", "go with", "proceed"
     ]
 
-    def run(self, conversation_text: str, rag_context: str = "") -> List[Dict[str, Any]]:
-        # T0
-        llm = self.llms.t0
-        
+    async def run(self, conversation_text: str, rag_context: str = "") -> List[Dict[str, Any]]:
         rag_context = rag_context or "No project context available."
         
-        # Hard truncate conversation to just the relevant turn to avoid pollution
-        # We assume the caller passes only the latest user message
-        
         try:
-            result = builder.build(
+            response_msg, meta = await run_llm(
                 call_id="memory.extract",
                 variables={
                     "user_input": conversation_text,
@@ -193,10 +154,7 @@ class MemoryRater(BaseProcessor):
                     "allowed_keys": list(self.ALLOWED_KEYS)
                 }
             )
-            resp = llm.invoke([
-                SystemMessage(content=result["final_prompt"])
-            ])
-            data = self._parse_json(resp.content)
+            data = self._parse_json(response_msg.content)
             
             # Support both new 'memories' format and legacy 'candidates' for backward compat
             candidates = data.get("memories", data.get("candidates", []))
@@ -281,27 +239,18 @@ class MemoryRater(BaseProcessor):
         return True
 
 class QualityGate(BaseProcessor):
-    def run(self, user_request: str, context: str, packet: Dict[str, Any] = None) -> Dict[str, Any]:
-        # QA -> T0 normally, T2 for risky
-        if packet:
-            llm = select_model("qa_gate", packet, self.llms)
-        else:
-            llm = self.llms.t0
-            
-        result = builder.build(
+    async def run(self, user_request: str, context: str) -> Dict[str, Any]:
+        response_msg, meta = await run_llm(
             call_id="pipeline.qa",
             variables={
                 "user_input": user_request,
                 "context": context
             }
         )
-        resp = llm.invoke([
-            SystemMessage(content=result["final_prompt"])
-        ])
-        return self._parse_json(resp.content)
+        return self._parse_json(response_msg.content)
 
 class ControlDecision(BaseProcessor):
-    def run(self, packet: Dict[str, Any]) -> Dict[str, Any]:
+    async def run(self, packet: Dict[str, Any]) -> Dict[str, Any]:
         """
         Main routing brain.
         Input: clean structured decision packet.
@@ -348,8 +297,8 @@ class ControlDecision(BaseProcessor):
             
         # Override 2: CHANGE/STOP -> REVERT TO COLLECTING
         if re.search(r"^\s*(change|edit|not yet|no|wait|stop)(\b|[.,!])", user_msg):
-             logger.info("Deterministic Override: User requested change/stop.")
-             return {
+            logger.info("Deterministic Override: User requested change/stop.")
+            return {
                 "next_node": "store_answer", 
                 "execution_mode": "COLLECTING",
                 "approval_required": True,
@@ -392,17 +341,8 @@ class ControlDecision(BaseProcessor):
             }
 
         # YELLOW LIGHT: PROPOSE mode. Check if user APPROVES or QUESTIONS.
-        # We let the LLM decide if we need more info (back to red) or if we are good (green).
-        # Actually... if we are in PROPOSE, we shouldn't be running ControlDecision unless user input came in.
-        # If user input matches "confirm" (handled above), we go green.
-        # If user input matches "change" (handled above), we go red.
-        # If user input is ambiguous? (e.g. "What about X?") -> LLM handles it.
-        
         
         # --- 2. LLM DECISION (For COLLECTING/PROPOSING) ---
-        
-        # Dynamic Model Selection
-        llm = select_model("control_decision", packet, self.llms)
         
         try:
             # Inject Inspiration Latch info into constraints
@@ -412,28 +352,24 @@ class ControlDecision(BaseProcessor):
             if packet.get("research_done"):
                 constraints.append("Block research_gate (already done).")
 
-            result = builder.build(
+            response_msg, meta = await run_llm(
                 call_id="controller",
                 variables={
                     "execution_mode": current_mode,
                     "user_message": packet.get("user_message", ""),
                     "missing_fields": packet.get("missing_fields", []),
                     "constraints": constraints
-                }
+                },
+                messages=[
+                    SystemMessage(content="Analyzing state..."), # Placeholder
+                    HumanMessage(content=packet.get("user_message", ""))
+                ] if not settings.llm_mock_mode else None,
+                packet=packet
             )
-            prompt_text = result["final_prompt"]
-        except Exception:
-            prompt_text = f"Analyze state: {json.dumps(packet)}"
-
-        try:
-            resp = llm.invoke([
-                SystemMessage(content=prompt_text),
-                HumanMessage(content=packet.get("user_message", ""))
-            ])
-            data = self._parse_json(resp.content)
+            data = self._parse_json(response_msg.content)
         except Exception as e:
             logger.error(f"Controller LLM failed: {e}")
-            return self._fallback_decision(packet, error=str(e))
+            return self._fallback_decision(packet, reason=str(e))
             
         # --- 3. POST-LLM VALIDATION ---
         

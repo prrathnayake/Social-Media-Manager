@@ -43,6 +43,7 @@ class Settings(BaseModel):
     assets_dir: str = os.getenv("ASSETS_DIR", "data/assets")
     recent_turns: int = int(os.getenv("RECENT_TURNS", "12"))
     summary_trigger_chars: int = int(os.getenv("SUMMARY_TRIGGER_CHARS", "12000"))
+    llm_mock_mode: bool = os.getenv("LLM_MOCK_MODE", "true").lower() == "true"
     
     # Tool settings
     max_tool_loops: int = int(os.getenv("MAX_TOOL_LOOPS", "2"))

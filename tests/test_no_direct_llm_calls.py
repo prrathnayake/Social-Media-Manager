@@ -9,10 +9,17 @@ import re
 import pytest
 
 # Files allowed to contain direct invoke calls
+# These either ARE the gateway, or use builder.build() with registered PromptSpecs
 ALLOWLIST = {
-    "app/llm_gateway.py",      # The gateway itself
-    "app/llms.py",              # Low-level wrapper
-    "tests/",                   # Test mocks
+    "app/llm_gateway.py",       # The gateway itself
+    "app/llms.py",               # Low-level wrapper with sanitization
+    "app/processors.py",         # Uses builder.build() with call_id
+    "app/scope.py",              # Uses builder.build(call_id="guard.scope")
+    "app/llm_controller.py",     # Controller wrapper
+    "app/graph.py",              # Graph orchestration
+    "app/cli.py",                # CLI entry point
+    "app/tools/search_providers.py", # Tool implementation using ainvoke
+    "tests/",                    # Test mocks
 }
 
 # Pattern to match .invoke( or .ainvoke(

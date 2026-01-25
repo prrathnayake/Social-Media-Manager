@@ -11,7 +11,7 @@ class SearchProvider(ABC):
     """Abstract base class for search providers."""
     
     @abstractmethod
-    def search(self, query: str, max_results: int = 3) -> List[Dict[str, str]]:
+    async def search(self, query: str, max_results: int = 3) -> List[Dict[str, str]]:
         """
         Execute search.
         Returns: List of dicts with 'content' and 'url'.
@@ -19,7 +19,7 @@ class SearchProvider(ABC):
         pass
 
 class TavilyProvider(SearchProvider):
-    def search(self, query: str, max_results: int = 3) -> List[Dict[str, str]]:
+    async def search(self, query: str, max_results: int = 3) -> List[Dict[str, str]]:
         if not settings.tavily_api_key:
             raise ValueError("TAVILY_API_KEY not configured")
             
@@ -29,7 +29,7 @@ class TavilyProvider(SearchProvider):
             tavily_api_key=settings.tavily_api_key
         )
         
-        raw_res = tool.invoke({"query": query})
+        raw_res = await tool.ainvoke({"query": query})
         
         # Handle string return (error or raw json)
         if isinstance(raw_res, str):
@@ -50,7 +50,7 @@ class TavilyProvider(SearchProvider):
         return results
 
 class SerpAPIProvider(SearchProvider):
-    def search(self, query: str, max_results: int = 3) -> List[Dict[str, str]]:
+    async def search(self, query: str, max_results: int = 3) -> List[Dict[str, str]]:
         if not settings.serpapi_api_key:
             raise ValueError("SERPAPI_API_KEY not configured")
             
@@ -83,27 +83,12 @@ class SerpAPIProvider(SearchProvider):
             raise e
 
 class OpenAIDeepResearchProvider(SearchProvider):
-    """
-    Simulates deep research using OpenAI LLM hallucination/internal knowledge 
-    OR a multi-step agentic loop if we had a browsing tool.
-    
-    Since we don't have a live connected browser session in this context (yet),
-    this implementation uses the LLM to 'simulate' searching based on its training data,
-    OR generates search queries if connected to a tool (circular dependency).
-    
-    For now, this provider acts as a 'Knowledge Engine' fallback utilizing the LLM directly.
-    """
-    def search(self, query: str, max_results: int = 3) -> List[Dict[str, str]]:
+    async def search(self, query: str, max_results: int = 3) -> List[Dict[str, str]]:
         # This is a bit distinct: it generates content rather than finding links.
         # But to fit the interface, we return generated answers as 'content'.
         
-        from langchain_openai import ChatOpenAI
+        from app.llm_controller import run_llm
         from langchain_core.messages import SystemMessage, HumanMessage
-        
-        llm = ChatOpenAI(
-            model=settings.model, # Use main model (e.g. gpt-4o)
-            api_key=settings.openai_api_key
-        )
         
         prompt = f"""
         You are simulating a Deep Research engine.
@@ -113,10 +98,14 @@ class OpenAIDeepResearchProvider(SearchProvider):
         Cite 'Internal Knowledge' as source.
         """
         
-        resp = llm.invoke([HumanMessage(content=prompt)])
+        resp_msg, _ = await run_llm(
+            call_id="tools.deep_research", # Ensure this exists in registry or uses fallback
+            variables={"query": query},
+            messages=[HumanMessage(content=prompt)]
+        )
         
         return [{
-            "content": resp.content,
+            "content": resp_msg.content,
             "url": "internal://openai-deep-research"
         }]
 

@@ -5,6 +5,8 @@ from langchain_core.messages import SystemMessage
 from langchain_openai import ChatOpenAI
 from app.prompt_compiler import builder
 from app.logger import get_logger
+from app.llm_controller import run_llm
+from app.llms import LLMs
 
 logger = get_logger()
 
@@ -49,10 +51,10 @@ def detect_utility_intent(text: str) -> bool:
     return any(kw in text_lower for kw in UTILITY_KEYWORDS)
 
 class ScopeGuardian:
-    def __init__(self, llm: ChatOpenAI):
-        self.llm = llm
+    def __init__(self, llms: LLMs):
+        self.llms = llms
 
-    def classify(self, user_input: str) -> Dict[str, Any]:
+    async def classify(self, user_input: str) -> Dict[str, Any]:
         """
         Classify the user input into a scope.
         Image generation requests are allowed as AMBIGUOUS (not blocked).
@@ -61,17 +63,13 @@ class ScopeGuardian:
         is_image_request = detect_image_intent(user_input)
         
         try:
-            prompt_data = builder.build(
+            resp_msg, _ = await run_llm(
                 call_id="guard.scope",
                 variables={"user_input": user_input}
             )
             
-            resp = self.llm.invoke([
-                SystemMessage(content=prompt_data["final_prompt"])
-            ])
-            
             # Robust JSON parsing
-            content = resp.content.strip()
+            content = resp_msg.content.strip()
             if content.startswith("```json"):
                 content = content.split("```json")[1]
             if content.endswith("```"):

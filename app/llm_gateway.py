@@ -15,6 +15,7 @@ from app.context import ContextAssembler, get_user_id, get_project_dir
 from app.usage import UsageGuard, UnitType
 from app.logger import get_logger
 from app.llms import LLMs
+from app.llm_controller import run_llm
 
 logger = get_logger()
 
@@ -55,124 +56,39 @@ class LLMGateway:
         self.project_dir = project_dir or get_project_dir() or ""
         self.usage_guard = UsageGuard(self.project_dir, self.user_id)
     
-    def invoke(self, call_id: str, variables: Dict[str, Any], 
+    async def invoke(self, call_id: str, variables: Dict[str, Any], 
                *, model_tier: str = None, state: Dict = None) -> Dict[str, Any]:
         """
         Invoke LLM through the gateway with full policy enforcement.
-        
-        Args:
-            call_id: Registered PromptSpec call_id
-            variables: Template variables
-            model_tier: Override model tier (t0/t1/t2)
-            state: Optional state for context assembly (only filtered fields used)
-            
-        Returns:
-            Dict with 'response' (str) and 'meta' (audit info)
+        Now routes to run_llm for unified handling.
         """
-        # 1. Build prompt via PromptBuilder
-        result = builder.build(call_id=call_id, variables=variables)
+        # We pass state and variables to run_llm
+        # run_llm handles builder.build and ContextAssembler (via resolved memory and prompt specs)
         
-        # 2. Get spec for policy
-        spec = builder.registry.get(call_id)
-        policy = getattr(spec, 'context_policy', None)
-        policy_id = policy.__class__.__name__ if policy else "None"
-        
-        # 3. Apply ContextAssembler if policy exists and state provided
-        final_prompt = result["final_prompt"]
-        if policy and state:
-            assembler = ContextAssembler(policy)
-            context = assembler.assemble(state)
-            # Inject filtered context if spec expects it
-            if "{{context}}" in final_prompt:
-                final_prompt = final_prompt.replace("{{context}}", json.dumps(context))
-        
-        # 4. Calculate audit metadata
-        prompt_hash = hashlib.md5(final_prompt.encode()).hexdigest()[:12]
-        token_est = len(final_prompt) // 4
-        blocks = result.get("blocks_used", [])
-        
-        # 5. Quota check
-        self.usage_guard.check_limit(UnitType.UTILITY_CALL)
-        
-        # 6. Select model
-        model_role = getattr(spec, 'model_role', 'utility') if spec else 'utility'
-        if model_tier:
-            llm = getattr(self.llms, model_tier, self.llms.t0)
-        elif model_role == "main":
-            llm = self.llms.t2
-        elif model_role == "research":
-            llm = self.llms.t1
-        else:
-            llm = self.llms.t0
-        
-        # 7. Invoke LLM
-        response = llm.invoke([SystemMessage(content=final_prompt)])
-        
-        # 8. Record usage
-        self.usage_guard.record_usage(UnitType.UTILITY_CALL)
-        
-        # 9. Audit log
-        _log_call(
+        resp_msg, meta = await run_llm(
             call_id=call_id,
-            policy_id=policy_id,
-            prompt_hash=prompt_hash,
-            blocks=blocks,
-            token_est=token_est,
-            user_id=self.user_id,
-            project_id=self.project_dir.split("/")[-1] if self.project_dir else ""
+            variables=variables,
+            state=state
         )
-        
-        logger.info(f"LLM Gateway: {call_id} (policy={policy_id}, tokens~{token_est})")
-        
-        # 10. Parse response
-        content = response.content if hasattr(response, 'content') else str(response)
         
         return {
-            "response": content,
-            "meta": {
-                "call_id": call_id,
-                "policy_id": policy_id,
-                "prompt_hash": prompt_hash,
-                "token_estimate": token_est
-            }
+            "response": resp_msg.content,
+            "meta": meta
         }
     
-    def invoke_raw(self, call_id: str, prompt: str, 
+    async def invoke_raw(self, call_id: str, prompt: str, 
                    *, model_tier: str = "t0") -> str:
         """
-        Invoke with a pre-built prompt (use sparingly).
-        Still logs and enforces quotas.
+        Invoke with a pre-built prompt.
+        Routes to run_llm with manual message.
         """
-        # Quota check
-        self.usage_guard.check_limit(UnitType.UTILITY_CALL)
-        
-        # Calculate hash
-        prompt_hash = hashlib.md5(prompt.encode()).hexdigest()[:12]
-        token_est = len(prompt) // 4
-        
-        # Get model
-        llm = getattr(self.llms, model_tier, self.llms.t0)
-        
-        # Invoke
-        response = llm.invoke([SystemMessage(content=prompt)])
-        
-        # Record usage
-        self.usage_guard.record_usage(UnitType.UTILITY_CALL)
-        
-        # Audit
-        _log_call(
+        from langchain_core.messages import SystemMessage
+        resp_msg, _ = await run_llm(
             call_id=call_id,
-            policy_id="raw",
-            prompt_hash=prompt_hash,
-            blocks=[],
-            token_est=token_est,
-            user_id=self.user_id,
-            project_id=self.project_dir.split("/")[-1] if self.project_dir else ""
+            variables={"prompt": prompt},
+            messages=[SystemMessage(content=prompt)]
         )
-        
-        logger.info(f"LLM Gateway (raw): {call_id} (tokens~{token_est})")
-        
-        return response.content if hasattr(response, 'content') else str(response)
+        return resp_msg.content
 
 
 # --- CONVENIENCE FUNCTION ---
@@ -185,7 +101,7 @@ def get_gateway(llms: LLMs = None) -> LLMGateway:
         _gateway_instance = LLMGateway(llms)
     return _gateway_instance
 
-def invoke(call_id: str, variables: Dict[str, Any], llms: LLMs = None, **kwargs) -> Dict[str, Any]:
+async def invoke(call_id: str, variables: Dict[str, Any], llms: LLMs = None, **kwargs) -> Dict[str, Any]:
     """Convenience function for gateway invoke."""
     gateway = get_gateway(llms) or LLMGateway(llms)
-    return gateway.invoke(call_id, variables, **kwargs)
+    return await gateway.invoke(call_id, variables, **kwargs)
