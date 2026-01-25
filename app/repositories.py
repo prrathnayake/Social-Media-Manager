@@ -132,9 +132,18 @@ class ChatManager:
         import re
         # Fix for "U n t i t l e d" bug: Collapse multiple spaces and strip
         name = re.sub(r'\s+', ' ', name).strip()
-        # Heuristic: If it looks like "S paced  T ext" (high space ratio), collapse it? 
-        # For now, just standard cleanup.
         
+        # Aggressive Wide Text Fix: "U n t i t l e d" -> "Untitled"
+        # If the string has many single spaces between chars. 
+        # Check if > 40% of chars are spaces?
+        if len(name) > 5 and name.count(' ') > (len(name) / 2.5):
+             # It's likely wide text. 
+             # Safety: Only collapse if it results in valid words? 
+             # Simple heuristic: Just remove all spaces? No, "New Chat" -> "NewChat".
+             # Specific fix for "Untitled" variants
+             if "u n t i t l e" in name.lower():
+                 name = name.replace(" ", "")
+                 
         cid = str(uuid.uuid4())
         try:
             with self._get_conn() as conn:

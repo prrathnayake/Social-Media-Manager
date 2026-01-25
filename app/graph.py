@@ -338,6 +338,14 @@ def build_graph(
             # Update confidence from clarifier
             state["confidence"] = clarification.get("confidence", 0.7)
         
+        # --- PIPELINE LATCH OPTIMIZATION ---
+        # If intent is confirmed, SKIP controller LLM completely to avoid JSON errors or loop glitches.
+        if state.get("intent_confirmed", False) and state.get("execution_mode") == "EXECUTE":
+             logger.info("Pipeline Latch: Skipping Controller (Intent Confirmed). Routing to build_prompt.")
+             state["route"] = "build_prompt"
+             # state["execution_mode"] = "EXECUTE" # Already set
+             return state
+
         # Build Packet
         packet = build_decision_packet(state, user_input)
         
@@ -1129,6 +1137,10 @@ def build_graph(
             
             try:
                 result = await memory_rater.run(conversation_snippet, rag_context)
+                if isinstance(result, str) or not isinstance(result, dict):
+                    logger.warning(f"Memory rater returned invalid type: {type(result)}. Skipping.")
+                    result = {}
+                    
                 memories = result.get("new", [])
                 if memories:
                     for m in memories:

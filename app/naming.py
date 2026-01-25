@@ -4,11 +4,15 @@ from langchain_core.messages import SystemMessage
 
 logger = get_logger()
 
-def get_image_filename(prompt: str, task_id: str) -> str:
+def get_image_filename(prompt: str, task_id: str, aspect_ratio: str = "1:1") -> str:
     """
     Generates a file-system safe name from the prompt.
-    Format: slugified_prompt_first_5_words_taskid4chars.png
+    Format: Slug_AR_YYYYMMDD_TaskID.ext
+    Example: SriLankanInfluencer_9x16_20260126_8f3d.png
     """
+    from datetime import datetime
+    
+    # Clean Prompt Slug
     # Remove non-alphanumeric (keep spaces for splitting)
     clean = re.sub(r'[^a-zA-Z0-9\s]', '', prompt).strip().lower()
     words = clean.split()
@@ -18,10 +22,16 @@ def get_image_filename(prompt: str, task_id: str) -> str:
     if len(slug) > 30:
         slug = slug[:30]
         
+    # Format Aspect Ratio (e.g. "16:9" -> "16x9")
+    ar_slug = aspect_ratio.replace(":", "x")
+    
+    # Date YYYYMMDD
+    date_str = datetime.now().strftime("%Y%m%d")
+    
     # Append short hash for uniqueness
     short_id = task_id[:4]
     
-    return f"{slug}_{short_id}.png"
+    return f"{slug}_{ar_slug}_{date_str}_{short_id}.png"
 
 async def generate_chat_title(summary: str, recent_messages: list, llms) -> str:
     """

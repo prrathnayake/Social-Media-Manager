@@ -120,6 +120,10 @@ class CLIAgent:
                 text = Prompt.ask("\n[cyan]You[/cyan]").strip()
                 if not text: continue
                 
+                # Correction for common double-slash typo (e.g. //memory)
+                if text.startswith("//"):
+                    text = "/" + text.lstrip("/")
+                
                 if text.startswith("/"):
                     if not self._handle_command(text):
                         break # Exit signal

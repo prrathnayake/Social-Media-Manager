@@ -153,7 +153,7 @@ def generate_image(prompt: str, aspect_ratio: str = "1:1") -> str:
                     os.makedirs(assets_dir, exist_ok=True)
                     
                     # Generate filename from prompt + task_id
-                    filename = get_image_filename(prompt, task_id)
+                    filename = get_image_filename(prompt, task_id, aspect_ratio=aspect_ratio)
                     local_path = os.path.join(assets_dir, filename)
                     
                     logger.info(f"[Nano Banana Pro] Downloading to {local_path}...")

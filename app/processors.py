@@ -17,16 +17,31 @@ class BaseProcessor:
         self.llms = llms
 
     def _parse_json(self, content: str) -> Dict[str, Any]:
-        """Robust JSON parsing."""
+        """Robust JSON parsing with repair."""
+        import re
         clean = content.strip()
+        # 1. Remove Markdown
         if clean.startswith("```json"):
             clean = clean.split("```json")[1]
+        elif clean.startswith("```"):
+             clean = clean.split("```")[1]
         if clean.endswith("```"):
             clean = clean.rsplit("```", 1)[0]
+        
+        clean = clean.strip()
+        
         try:
-            return json.loads(clean.strip())
-        except Exception as e:
-            logger.error(f"Failed to parse JSON: {e}")
+            return json.loads(clean)
+        except Exception:
+            # 2. Regex Repair: Find first { and last }
+            match = re.search(r'\{.*\}', clean, re.DOTALL)
+            if match:
+                try:
+                    return json.loads(match.group(0))
+                except Exception:
+                    pass
+            
+            logger.error(f"Failed to parse JSON: {content[:100]}...")
             return {}
 
 
@@ -287,6 +302,20 @@ class ControlDecision(BaseProcessor):
         task_familiarity = 0.0 # TODO: Pass in packet
         
         # --- 0. DETERMINISTIC INTENT OVERRIDES (Highest Priority) ---
+        
+        # Override 0: LATCH FORCE (If already confirmed by Graph, don't ask LLM)
+        if packet.get("intent_confirmed"):
+             logger.info("Deterministic Override: Intent already confirmed (Latch).")
+             return {
+                "next_node": "build_prompt",
+                "execution_mode": "EXECUTE",
+                "approval_required": False,
+                "awaiting_user": False,
+                "intent_confirmed": True,
+                "skip_nodes": ["research_gate", "inspiration_gate", "synthesize", "extract_patterns"],
+                "questions": [],
+                "reason": "Latch override"
+            }
         
         # Override 1: CONFIRMATION -> FLIP TO EXECUTE
         if re.search(r"^\s*(confirm|approved|go ahead|do it|yes|proceed|execute)(\b|[.,!])", user_msg):

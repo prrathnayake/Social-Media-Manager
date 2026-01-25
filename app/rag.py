@@ -127,20 +127,22 @@ class ProjectRAG:
             >>> vs = rag._load_or_create()
             >>> # vs is now a FAISS instance, either loaded or newly created
         """
-        if os.path.exists(self.index_dir):
+        if os.path.exists(self.index_dir) and os.path.exists(os.path.join(self.index_dir, "index.faiss")):
             logger.debug(f"Loading existing FAISS index from: {self.index_dir}")
             try:
                 vs = FAISS.load_local(self.index_dir, self.embeddings, allow_dangerous_deserialization=True)
                 logger.debug("FAISS index loaded successfully")
                 return vs
             except Exception as e:
-                logger.warning(f"Failed to load existing index, creating new one: {e}")
+                logger.warning(f"Failed to load existing index (recreating): {e}")
         
-        # Create empty index if none exists
-        logger.info("Creating new empty FAISS index")
+        # Create empty index if none exists or load failed
+        logger.info(f"Creating new empty FAISS index (Path: {self.index_dir})")
         try:
             vs = FAISS.from_texts(["(empty)"], self.embeddings)
-            logger.debug("Empty FAISS index created")
+            # OPTIONAL: Initialize dir but don't save empty index yet to avoid clutter?
+            # Or save it to prevent "creating new" log on every reboot?
+            # Let's NOT save empty index to disk automatically, wait for ingestion.
             return vs
         except Exception as e:
             logger.error(f"Failed to create FAISS index: {e}", exc_info=True)
