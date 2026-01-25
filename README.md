@@ -1,6 +1,9 @@
 # Social Media Agent (SMA) - Project Report
 
-A production-grade, autonomous AI agent designed to plan, create, and schedule social media content. Built with **LangGraph**, it features a deterministic state machine, strict memory gating, and enterprise-grade security hardening.
+A production-grade, autonomous AI agent built with **LangGraph**. It features a deterministic state machine, strict memory gating, and enterprise-grade security hardening.
+
+> [!IMPORTANT]
+> For a complete, well-detailed technical description of every logic and architectural component, please refer to the **[Architecture Specification](docs/ARCHITECTURE_SPECIFICATION.md)**.
 
 ---
 
