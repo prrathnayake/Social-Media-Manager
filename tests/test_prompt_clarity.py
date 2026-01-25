@@ -18,7 +18,6 @@ class TestPromptClarity(unittest.IsolatedAsyncioTestCase):
     def test_vague_request_triggers_clarification(self):
         """Test that a vague request should trigger the agent to ask for clarification"""
         # This is more of an integration test - we're testing the expected behavior
-        # In a real scenario, the agent should detect missing fields and ask
         
         # Vague request: "Create an image"
         # Expected: Agent should ask about subject, action, scene, style, aspect_ratio
@@ -28,7 +27,9 @@ class TestPromptClarity(unittest.IsolatedAsyncioTestCase):
         
         # Check tool signature requires specific parameters
         import inspect
-        sig = inspect.signature(generate_media_asset.func)
+        # Handle async tool structure
+        tool_func = generate_media_asset.func if generate_media_asset.func else generate_media_asset.coroutine
+        sig = inspect.signature(tool_func)
         params = list(sig.parameters.keys())
         
         # Verify all core fields are required

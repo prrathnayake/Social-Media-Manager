@@ -182,6 +182,8 @@ async def generate_media_asset(
     except Exception as e:
         logger.error(f"Prompt optimization failed: {e}. Falling back to basic constraint prompt.")
         final_prompt = f"{subject} doing {action} in {scene}. Style: {style}. {camera}, {lighting}. Aspect Ratio: {aspect_ratio}"
+        if must_keep: final_prompt += f" Must keep: {must_keep}."
+        if must_avoid: final_prompt += f" Must avoid: {must_avoid}."
 
     logger.info(f"Tool call: generate_media_asset(subject={subject}, style={style})")
     # media_proc is synchronous? If so, it might block event loop.

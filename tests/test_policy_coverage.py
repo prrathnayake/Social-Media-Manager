@@ -29,6 +29,7 @@ class TestPolicyCoverage(unittest.TestCase):
     def test_all_specs_have_model_role(self):
         """Every registered spec must have model_role defined."""
         for call_id, spec in builder.registry._specs.items():
+            self.assertIn(
                 spec.model_role, 
                 ["main", "utility", "content_gen"],
                 f"Spec '{call_id}' has invalid model_role: {spec.model_role}"
