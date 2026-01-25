@@ -72,6 +72,15 @@ class PromptRegistry:
             model_role="utility"
         ))
 
+        # --- INTENT CLARIFIER (Utility - Minimal Context) ---
+        self.register(PromptSpec(
+            call_id="intent.clarify",
+            blocks=["default/intent_clarify.md"],
+            required_vars=["user_text", "allowed_intents"],
+            context_policy=ContextPolicy.minimal(),  # No full state
+            model_role="utility"
+        ))
+
         # --- CREATIVE GENERATION ---
         self.register(PromptSpec(
             call_id="hooks.generate",

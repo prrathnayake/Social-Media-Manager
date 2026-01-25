@@ -27,6 +27,73 @@ class BaseProcessor:
             logger.error(f"Failed to parse JSON: {e}")
             return {}
 
+
+# --- ALLOWED INTENTS FOR CLARIFIER ---
+ALLOWED_INTENTS = [
+    "BRAND_DESIGN_PACKAGE", "IMAGE_GENERATION", "POST_CREATION", 
+    "NEWS_POST", "SCHEDULE_POST", "UTILITY_FILE_OP", "CHAT_ONLY"
+]
+
+# --- AMBIGUITY DETECTION ---
+AMBIGUOUS_PATTERNS = {"1", "2", "3", "a", "b", "c", "yes", "no", "both", "same", 
+                      "do it", "ok", "that one", "first", "second", "either"}
+
+def needs_intent_clarification(user_text: str, confidence: float) -> bool:
+    """Check if we need to run the intent clarifier."""
+    text_lower = user_text.lower().strip()
+    
+    # Trigger conditions
+    if confidence < 0.8:
+        return True
+    if text_lower in AMBIGUOUS_PATTERNS:
+        return True
+    if len(text_lower) < 10 and not text_lower.startswith("/"):
+        return True
+    
+    return False
+
+
+class IntentClarifier(BaseProcessor):
+    """
+    Lightweight LLM call to classify ambiguous user messages.
+    Only runs when ambiguity is detected.
+    """
+    
+    def run(self, user_text: str, last_question: str = "", 
+            current_intent: str = "", memory_keys: List[str] = None) -> Dict[str, Any]:
+        """
+        Classify user message and extract mapped answer if applicable.
+        Returns: {intent, confidence, user_act, mapped_answer, needs_clarification, clarifying_question}
+        """
+        llm = self.llms.t0  # Use fastest model for this utility call
+        
+        result = builder.build(
+            call_id="intent.clarify",
+            variables={
+                "user_text": user_text[:500],  # Truncate for safety
+                "last_question": last_question[:300] if last_question else "",
+                "current_intent": current_intent or "None",
+                "memory_keys": memory_keys[:5] if memory_keys else [],
+                "allowed_intents": ALLOWED_INTENTS
+            }
+        )
+        
+        resp = llm.invoke([
+            SystemMessage(content=result["final_prompt"])
+        ])
+        
+        parsed = self._parse_json(resp.content)
+        
+        # Validate required fields with defaults
+        return {
+            "intent": parsed.get("intent", current_intent or "CHAT_ONLY"),
+            "confidence": parsed.get("confidence", 0.5),
+            "user_act": parsed.get("user_act", "NEW_TASK"),
+            "mapped_answer": parsed.get("mapped_answer", {}),
+            "needs_clarification": parsed.get("needs_clarification", False),
+            "clarifying_question": parsed.get("clarifying_question", "")
+        }
+
 class ResearchGate(BaseProcessor):
     def run(self, user_request: str, context: str = "") -> Dict[str, Any]:
         # T0 default check via select_model if needed, or simple default.

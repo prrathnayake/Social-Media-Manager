@@ -278,6 +278,66 @@ def build_graph(
                 state["scratch"] = scratch
                 return state
         
+        # --- INTENT CLARIFIER (Low-Cost LLM Call for Ambiguous Inputs) ---
+        from app.processors import IntentClarifier, needs_intent_clarification
+        current_confidence = state.get("confidence", 0.5)
+        
+        if needs_intent_clarification(user_input, current_confidence):
+            logger.info("Controller: Ambiguous input detected, running intent clarifier")
+            clarifier = IntentClarifier(llms)
+            
+            # Get last question from scratch or messages
+            last_question = state.get("scratch", {}).get("next_questions", [""])[0] if state.get("scratch", {}).get("next_questions") else ""
+            
+            clarification = clarifier.run(
+                user_text=user_input,
+                last_question=last_question,
+                current_intent=state.get("detected_intent", "")
+            )
+            
+            user_act = clarification.get("user_act", "NEW_TASK")
+            
+            # --- HANDLE USER_ACT ---
+            if user_act == "ANSWER":
+                # User is answering a previous question - update field
+                mapped = clarification.get("mapped_answer", {})
+                if mapped.get("field") and mapped.get("value"):
+                    scratch = state.get("scratch", {})
+                    scratch[mapped["field"]] = mapped["value"]
+                    state["scratch"] = scratch
+                    logger.info(f"Intent Clarifier: Mapped answer {mapped['field']}={mapped['value']}")
+                # Continue with same intent
+                state["confidence"] = clarification.get("confidence", 0.8)
+                state["route"] = "build_prompt"
+                return state
+                
+            elif user_act == "APPROVAL":
+                # Same as approval signal - latch and execute
+                logger.info("Intent Clarifier: Detected approval signal")
+                state["execution_mode"] = "EXECUTE"
+                state["intent_confirmed"] = True
+                state["route"] = "build_prompt"
+                state["approval_required"] = False
+                state["skip_nodes"] = ["research_gate", "inspiration_gate"]
+                return state
+                
+            elif user_act == "NEW_TASK":
+                # Switch intent and reset
+                new_intent = clarification.get("intent")
+                if new_intent and new_intent != state.get("detected_intent"):
+                    state["detected_intent"] = new_intent
+                    state["clarification_attempts"] = 0
+                    state["confidence"] = clarification.get("confidence", 0.7)
+                    logger.info(f"Intent Clarifier: Switched intent to {new_intent}")
+                    
+            elif user_act == "STOP":
+                state["route"] = "store_answer"
+                state["execution_mode"] = "COLLECTING"
+                return state
+            
+            # Update confidence from clarifier
+            state["confidence"] = clarification.get("confidence", 0.7)
+        
         # Build Packet
         packet = build_decision_packet(state, user_input)
         
