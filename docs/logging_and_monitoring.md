@@ -8,7 +8,7 @@ This document details the observability stack of the Social Media Agent. We main
 |----------|-----------|-------|-----------------|
 | **Application Log** | `logs/cli_agent.log` | Coding errors, stack traces, system lifecycle. | Standard Python Logging (File=DEBUG, Console=INFO). |
 | **Audit Log** | `logs/audit.jsonl` | Security events, access control, policy violations. | JSON Lines (Machine readable). |
-| **Prompt Log** | `data/prompts.log` | Full text of prompts sent to OpenAI. | Text Append. |
+| **Gateway Log** | `data/llm_gateway.log` | Centralized audit for ALL LLM calls and prompts. | JSON Lines with prompt, response, and metadata. |
 
 ---
 
@@ -49,13 +49,13 @@ This document details the observability stack of the Social Media Agent. We main
 }
 ```
 
-## 4. Prompt Logs (`data/prompts.log`)
+## 4. Gateway Logs (`data/llm_gateway.log`)
 
-**Use for**: Prompt Engineering, debugging LLM hallucinations.
-**Warning**: This file can grow large. It contains the *exact* text sent to the API.
+**Use for**: Prompt Engineering, auditing costs, and debugging LLM hallucinations.
+**Warning**: This file contains the *exact* structured data of LLM calls.
 
-*   **Content**: System Prompt + User Message + History.
-*   **Privacy**: If `PRIVACY_MODE=true` (in `.env`), sensitive user PII is masked before logging here.
+*   **Content**: Timestamp, `call_id`, `prompt_hash`, response preview, and `meta` (memory IDs used, guardrail status).
+*   **Privacy**: Adheres to system-wide privacy settings.
 
 ---
 

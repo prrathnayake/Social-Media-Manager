@@ -19,7 +19,8 @@ The engine that executes the recipe:
 1.  **Validation**: Checks missing required variables.
 2.  **Assembly**: Reads `.md` files from `prompts/`.
 3.  **Rendering**: Interpolates variables (`{{variable}}`).
-4.  **Logging**: writes the final string to `data/prompts.log` for inspection.
+4.  **Integration**: Used internally by the `run_llm` gateway to prepare inputs.
+5.  **Logging**: The `run_llm` gateway writes the final string to `data/llm_gateway.log` for inspection.
 
 ## 2. Directory Structure (`prompts/`)
 
@@ -40,8 +41,9 @@ The engine that executes the recipe:
     ```
 3.  **Call It**:
     ```python
-    from app.prompt_compiler import builder
-    prompt = builder.build("my_feature.task", {"user_input": "hello"})["final_prompt"]
+    from app.llm_controller import run_llm
+    resp_msg, meta = await run_llm("my_feature.task", {"user_input": "hello"})
+    content = resp_msg.content
     ```
 
 ## 4. Privacy & Logs

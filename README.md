@@ -28,10 +28,9 @@ To prevent infinite loops and ensure reliability, the workflow follows a strict 
 
 ### 2. Core Components
 
-| Component | Description | File Path |
-|-----------|-------------|-----------|
+| **Gateway** | Centralized async choke point for ALL LLM calls, logging, and quotas. | `app/llm_controller.py` |
 | **Controller** | The brain (`ControlDecision`) that decides the next step based on state. | `app/processors.py` |
-| **Router** | Deterministic logic that enforces state boundaries and handles node skipping. | `app/graph.py` |
+| **Router** | Deterministic logic that enforces state boundaries in the async graph. | `app/graph.py` |
 | **Prompt Compiler** | Dynamic prompt assembly from markdown templates. | `app/prompt_compiler.py` |
 | **Memory Store** | SQLite-based storage for organic memories and summaries. | `memory/core.py` |
 | **Usage Guard** | Rate limiting and cost control system. | `app/usage.py` |
@@ -103,7 +102,7 @@ cp .env.example .env
 | `/context` | Debug view of current state token count. |
 
 ### Debugging
-*   **Prompts**: All compiled prompts are logged to `data/prompts.log` for inspection.
+*   **Gateway Logs**: All LLM interactions (prompts/responses) are logged to `data/llm_gateway.log` for inspection.
 *   **Memory Cleaning**: Run `python scripts/clean_memories.py` to purge bad memories.
 
 ---

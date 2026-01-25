@@ -59,15 +59,16 @@ The agent isn't magic; it's a **State Machine**.
 ## 🛠️ Common Developer Tasks
 
 ### "I want to add a new Tool..."
-1.  **Create**: Write your function in `app/tools/my_new_tool.py`.
+1.  **Create**: Write your `async` function in `app/tools/my_new_tool.py`.
     ```python
     @tool
-    def my_tool(arg1: str):
+    async def my_tool(arg1: str):
         """Description for the LLM"""
+        # Complex logic...
         return "Result"
     ```
 2.  **Register**: Import it in `app/graph.py` and add it to the `tools` list in `build_graph`.
-3.  **Test**: Run the agent, enter `EXECUTE` mode, and ask it to use the tool.
+3.  **Test**: Run the agent. The gateway will automatically bind it to the LLM during the `EXECUTE` phase.
 
 ### "I want to change how the agent writes posts..."
 You don't edit Python code for this. You edit **Prompts**.
@@ -86,7 +87,7 @@ You don't edit Python code for this. You edit **Prompts**.
 ## 🐛 Debugging Tips
 
 *   **"What is the agent thinking?"**
-    *   Check `data/prompts.log`. Every single prompt sent to OpenAI is saved here. It's the source of truth.
+    *   Check `data/llm_gateway.log`. Every single prompt sent to OpenAI is saved here in a structured JSON format. It's the source of truth for debugging hallucinations.
 *   **"Why did it do that?"**
     *   Use the VS Code debugger on `agent.py`.
     *   Or check the console logs; we log state transitions (e.g., `Controller Decision: research_gate (Mode: COLLECTING)`).
