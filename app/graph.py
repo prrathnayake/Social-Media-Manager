@@ -97,6 +97,12 @@ class State(TypedDict):
     research_done: bool
     research_attempts: int
 
+    # Phase 14: Autonomous Confidence & Logic
+    clarification_attempts: int  # Count per intent
+    confidence: float            # Hybrid confidence score (0.0 - 1.0)
+    intent_id: str               # Current active intent hash
+    last_intent_id: str          # Previous intent hash (for reset logic)
+
 
 # --- ROUTING LOGIC ---
 
@@ -124,6 +130,28 @@ def router(state: State):
         elif target == "synthesize":
                 return "control_decision"
         return "control_decision"
+
+    # --- INTENT SWITCH LOGIC ---
+    # If intent changed, reset clarification counter
+    if state.get("intent_id") != state.get("last_intent_id"):
+        # We can't mutate state here directly in router (it returns node name), 
+        # but the controller node should have handled the reset or we handle it in next node?
+        # Actually router just routes. State mutation happens in nodes. 
+        # But we need to check limits.
+        # Let's rely on the variables being correct from the node.
+        pass
+
+    # --- HARD STOPS / RECURSION LIMITS ---
+    clarification_attempts = state.get("clarification_attempts", 0)
+    confidence = state.get("confidence", 0.0)
+    
+    # Rule: If we have asked once and confidence is still low, forcing execution with assumptions
+    if clarification_attempts >= 1 and confidence < 0.8:
+        # Prevent infinite loop of questions
+        # Force jump to build_prompt (EXECUTE_WITH_ASSUMPTIONS equivalent)
+        if target not in ["build_prompt", "run_tools"]:
+             logger.warning("Router: Hard Stop - Max clarification reached. Forcing EXECUTE with assumptions.")
+             return "build_prompt"
 
     # --- HARD GUARDS ---
     if approval and target in ["generate", "run_tools"]:

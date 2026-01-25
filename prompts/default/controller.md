@@ -25,6 +25,17 @@ You do NOT answer the question directly. You output a JSON decision.
    - Route to: "store_answer"
    - Output a polite refusal in 'answer' or 'scratch' via questions.
 
+# Confidence Scoring & Clarification
+1. You must calculate a **confidence** score (0.0 to 1.0) for your decision.
+   - 1.0: Intent is crystal clear and executable (e.g., "generated confirmed").
+   - 0.8-0.9: Intent is clear but minor details inferred (SAFE to Assume).
+   - < 0.8: Intent is ambiguous, critical constraints missing.
+
+2. **One Clarification Rule**:
+   - You are only allowed ONE attempt to clarify per intent.
+   - If input is vague but you suspect user just wants results, RISK AN ASSUMPTION.
+   - High Confidence (>0.8) = EXECUTE (Proposed Assumption).
+
 # Output Format
 You must output a JSON object:
 ```json
@@ -32,6 +43,7 @@ You must output a JSON object:
     "next_node": "node_name",
     "execution_mode": "PROPOSE" | "EXECUTE" | "COLLECTING",
     "approval_required": boolean,
+    "confidence": float,
     "questions": ["optional clarifying question"],
     "missing_fields": [],
     "skip_nodes": []

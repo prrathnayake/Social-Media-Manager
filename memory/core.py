@@ -32,6 +32,7 @@ class MemoryStore:
             self._ensure_schema()
         else:
             self.conn = conn_or_path
+            self._ensure_schema()
 
     def add_message(self, conversation_id: str, role: str, content: str) -> None:
         """
@@ -332,6 +333,8 @@ class MemoryStore:
                 type TEXT DEFAULT 'fact',
                 source TEXT DEFAULT 'agent',
                 is_active BOOLEAN DEFAULT 1,
+                archived_at TIMESTAMP,
+                archived_reason TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
@@ -343,6 +346,24 @@ class MemoryStore:
             self.conn.execute("ALTER TABLE organic_memories ADD COLUMN type TEXT DEFAULT 'fact'")
             self.conn.execute("ALTER TABLE organic_memories ADD COLUMN source TEXT DEFAULT 'agent'")
             self.conn.execute("ALTER TABLE organic_memories ADD COLUMN is_active BOOLEAN DEFAULT 1")
+            self.conn.execute("ALTER TABLE organic_memories ADD COLUMN archived_at TIMESTAMP")
+            self.conn.execute("ALTER TABLE organic_memories ADD COLUMN archived_reason TEXT")
+        
+        # Asset Log table
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS asset_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type TEXT NOT NULL,
+                content TEXT NOT NULL,
+                metadata TEXT,
+                status TEXT DEFAULT 'pending',
+                hash TEXT,
+                parent_asset_id INTEGER,
+                source TEXT DEFAULT 'generated',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(parent_asset_id) REFERENCES asset_log(id)
+            )
+        """)
         self.conn.commit()
     
     def get_all_memories(self) -> List[str]:
@@ -427,11 +448,73 @@ class MemoryStore:
     def clear_all_memories(self) -> bool:
         """Soft-delete ALL memories."""
         try:
-            self.conn.execute("UPDATE organic_memories SET is_active=0")
+            self.conn.execute("UPDATE organic_memories SET is_active=0, archived_at=CURRENT_TIMESTAMP, archived_reason='Manual Clear'")
             self.conn.commit()
             return True
         except Exception as e:
             logger.error(f"Failed to clear memories: {e}")
+            return False
+
+    def archive_memory(self, mem_id: int, reason: str) -> bool:
+        """Soft-delete a memory with a reason."""
+        try:
+            self.conn.execute(
+                "UPDATE organic_memories SET is_active=0, archived_at=CURRENT_TIMESTAMP, archived_reason=? WHERE id=?",
+                (reason, mem_id)
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            logger.error(f"Failed to archive memory {mem_id}: {e}")
+            return False
+
+    # --- ASSET LOG METHODS ---
+
+    def log_asset(self, asset_type: str, content: str, metadata: str = "{}", 
+                 status: str = "pending", asset_hash: str = None, 
+                 parent_id: int = None, source: str = "generated") -> int:
+        """Log a new asset production artifact."""
+        try:
+            cur = self.conn.execute(
+                """INSERT INTO asset_log (type, content, metadata, status, hash, parent_asset_id, source) 
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (asset_type, content, metadata, status, asset_hash, parent_id, source)
+            )
+            self.conn.commit()
+            return cur.lastrowid
+        except Exception as e:
+            logger.error(f"Failed to log asset: {e}")
+            return -1
+
+    def get_assets_by_type(self, asset_type: str, limit: int = 10, only_approved: bool = True) -> List[Tuple]:
+        """Retrieve recent assets of a specific type."""
+        try:
+            query = "SELECT id, content, metadata, status FROM asset_log WHERE type = ?"
+            params = [asset_type]
+            
+            if only_approved:
+                query += " AND status = 'approved'"
+                
+            query += " ORDER BY created_at DESC LIMIT ?"
+            params.append(limit)
+            
+            cur = self.conn.execute(query, tuple(params))
+            return cur.fetchall()
+        except Exception as e:
+            logger.error(f"Failed to get assets: {e}")
+            return []
+
+    def update_asset_status(self, asset_id: int, status: str) -> bool:
+        """Update the approval status of an asset."""
+        try:
+            cur = self.conn.execute(
+                "UPDATE asset_log SET status = ? WHERE id = ?",
+                (status, asset_id)
+            )
+            self.conn.commit()
+            return cur.rowcount > 0
+        except Exception as e:
+            logger.error(f"Failed to update asset status: {e}")
             return False
 
     def get_metadata(self, key: str) -> Optional[str]:

@@ -61,7 +61,7 @@ class PromptRegistry:
         # --- CONTROLLER ---
         self.register(PromptSpec(
             call_id="controller",
-            blocks=["controller.md"], # In prompts/controller.md
+            blocks=["default/controller.md"], # In prompts/default/controller.md
             required_vars=["execution_mode", "user_message"],
             model_role="utility"
         ))
@@ -177,10 +177,12 @@ class PromptBuilder:
         """
         try:
             clean_path = path_template.format(**variables)
+            clean_path = clean_path.replace("/", os.sep).replace("\\", os.sep)
         except KeyError as e:
             raise ValueError(f"Missing variable for filename '{path_template}': {e}")
 
         full_path = os.path.join(self.prompts_dir, clean_path)
+        print(f"DEBUG PATH: {full_path}")
         
         if not os.path.exists(full_path):
              raise FileNotFoundError(f"Prompt block not found: {full_path}")

@@ -135,19 +135,30 @@ class MemoryRater(BaseProcessor):
             candidates = data.get("memories", data.get("candidates", []))
             
             validated_memories = []
+            conflicting_memories = []
+            
             for cand in candidates:
                 # normalize structure
-                cand.setdefault("source", "user") # Default to user if missing
+                cand.setdefault("source", "user") 
                 
                 if self._validate_candidate(cand, conversation_text):
-                    validated_memories.append({
+                    mem_obj = {
                         "content": cand.get("content", f"{cand.get('key')}: {cand.get('value')}"),
                         "type": cand.get("type", "fact"), 
                         "importance": cand.get("importance", 3),
                         "source": cand.get("source", "user")
-                    })
+                    }
                     
-            return validated_memories
+                    # FUTURE: Here we would check against existing memories for conflicts
+                    # For now, we assume all are new unless explicitly marked "archive" in prompt (which we removed from plan)
+                    # Python-side conflict detection can happen in the graph node before saving.
+                    
+                    validated_memories.append(mem_obj)
+                    
+            return {
+                "new": validated_memories,
+                "conflicts": conflicting_memories
+            }
             
         except Exception as e:
             logger.warning(f"Memory extraction failed: {e}")
@@ -231,6 +242,23 @@ class ControlDecision(BaseProcessor):
         import re
         
         current_mode = packet.get("execution_mode", "COLLECTING")
+        clarification_attempts = packet.get("clarification_attempts", 0)
+        last_intent_id = packet.get("intent_id", "")
+        
+        # Calculate Intent Hash (Simple content hash for now, effectively "turn context")
+        import hashlib
+        current_intent_id = hashlib.md5(user_msg.encode()).hexdigest()
+        
+        # RESET LOGIC: If intent changed significantly (here just using message hash as proxy for turn), 
+        # reset clarification count. Ideally this should be semantic.
+        # For now, we rely on the graph state passing the stored intent_id.
+        # If the *controller* decides it's a new intent, it updates the state.
+        
+        # Hybrid Confidence Factors (Defaults)
+        llm_conf = 0.0
+        mem_density = 0.0 # TODO: Pass in packet
+        pattern_match = 0.0 # TODO: Pass in packet
+        task_familiarity = 0.0 # TODO: Pass in packet
         
         # --- 0. DETERMINISTIC INTENT OVERRIDES (Highest Priority) ---
         
@@ -368,6 +396,42 @@ class ControlDecision(BaseProcessor):
             fallback["_meta"] = {"validation": "fail", "raw_output": data}
             return fallback
 
+        # EXTRACT CONFIDENCE
+        llm_conf = float(data.get("confidence", 0.5))
+        
+        # CALCULATE HYBRID CONFIDENCE
+        # Using placeholder values for now as they aren't in packet yet
+        # Once we wire up FAISS/Asset checks to builder, we can pass them.
+        # confidence = (0.4 * llm_conf) + (0.3 * mem_density) + (0.2 * pattern_match) + (0.1 * task_familiarity)
+        
+        # Simplified for Phase 1 (LLM driven but with strict weights)
+        final_confidence = llm_conf 
+        
+        data["confidence"] = final_confidence
+        data["intent_id"] = current_intent_id # Update intent tracking
+        
+        # HANDLING CLARIFICATION LIMITS
+        if data.get("questions"):
+            # Check if we are allowed to ask
+            if clarification_attempts >= 1:
+                if final_confidence < 0.8:
+                     logger.warning("Control: Max clarification reached & Low Confidence. Forcing Assumption.")
+                     # Force Execute with assumption
+                     data["execution_mode"] = "EXECUTE"
+                     data["next_node"] = "build_prompt"
+                     data["questions"] = []
+                     data["approval_required"] = False
+                     
+                     # Log Assumption
+                     assumption = f"User intent unclear after 1 attempt. Proceeding with best guess based on keywords: {user_msg[:50]}..."
+                     logger.info(f"ASSUMPTION_LOG: {assumption}")
+                     data["scratch"] = {"assumption": assumption} # To be shown to user?
+                     
+            else:
+                # Allowed to ask.
+                # Logic: If we are asking, we stay in COLLECTING (or PROPOSE)
+                pass
+
         data["_meta"] = {"validation": "pass"}
         return data
 
@@ -431,5 +495,6 @@ class ControlDecision(BaseProcessor):
             "skip_nodes": ["research_gate", "inspiration_gate", "synthesize", "extract_patterns"],
             "questions": [],
             "missing_fields": [],
+            "confidence": 0.0,
             "reason": f"Fallback: {reason}"
         }
