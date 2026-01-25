@@ -7,6 +7,8 @@ from app.logger import get_logger
 
 logger = get_logger()
 
+from app.context import ContextPolicy
+
 @dataclass
 class PromptSpec:
     """
@@ -22,8 +24,10 @@ class PromptSpec:
     defaults: Dict[str, str] = field(default_factory=dict)
     
     # Context/Memory Configuration
-    memory_policy: str = "strict" # "off", "minimal", "strict"
-    memory_domains: List[str] = field(default_factory=list) # e.g. ["social_trends", "posting_style"]
+    memory_policy: str = "strict" # Legacy validation string, can defer to ContextPolicy
+    context_policy: Optional[ContextPolicy] = None # NEW: The strict firewall policy
+
+    memory_domains: List[str] = field(default_factory=list) 
     
     model_role: str = "main"  # "main" or "utility"
     description: str = ""
@@ -55,6 +59,7 @@ class PromptRegistry:
             blocks=["system/guard.scope.md"],
             required_vars=["user_input"],
             memory_policy="off",
+            context_policy=ContextPolicy.minimal(), # No context needed
             model_role="utility"
         ))
 
@@ -63,6 +68,7 @@ class PromptRegistry:
             call_id="controller",
             blocks=["default/controller.md"], # In prompts/default/controller.md
             required_vars=["execution_mode", "user_message"],
+            context_policy=ContextPolicy.standard_chat(), # Needs recent turns
             model_role="utility"
         ))
 
@@ -86,6 +92,7 @@ class PromptRegistry:
             call_id="pipeline.research_gate",
             blocks=["default/pipeline/gates.research.md"],
             required_vars=["user_input", "context"],
+            context_policy=ContextPolicy.minimal(), # Just user input + explicit context passed in var
             model_role="utility"
         ))
 
