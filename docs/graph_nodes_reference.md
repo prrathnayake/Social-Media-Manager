@@ -47,7 +47,7 @@ The graph is built using `StateGraph` from the `langgraph` library. It follows a
 
 | Node | Functionality | Key Logic |
 |------|---------------|-----------|
-| `build_prompt` | Assembles the System Prompt. | • **Builder**: Uses `app/prompt_compiler.py` to merge specific blocks (Role, Context, Task).<br>• **Context Injection**: Injects RAG docs, verified notes, and user brief.<br>• **Usage Guard**: Deducts `CHAT_TURN` cost. |
+| `build_prompt` | Assembles the System Prompt. | • **Builder**: Uses `app/prompt_compiler.py` to merge specific blocks (Role, Context, Task).<br>• **Context Injection**: Injects RAG docs, verified notes, design patterns, and user brief.<br>• **Usage Guard**: Deducts `CHAT_TURN` cost. |
 | `generate` | Calls the LLM to generate content/calls. | • **Dynamic Model**: Selects T1 (Std) or T2 (High) based on complexity.<br>• **Tool Binding**: Binds all available tools (`generate_image`, `schedule`, etc). |
 | `run_tools` | Executes requested tools. | • **Security**: `safe_join` enforces path confinement.<br>• **Policy**: `ToolPolicy` checks user tier permissions.<br>• **Usage**: Deducts `ACTION` costs per call.<br>• **Loop**: Returns to `generate` if tools return output (ReAct pattern). |
 | `qa_gate` | Quality Assurance (Optional). | • **Check**: Validates output against constraints.<br>• **Failure**: If failed, demotes mode to `PROPOSE` and asks user to confirm fixes. |

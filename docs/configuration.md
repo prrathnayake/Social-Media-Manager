@@ -40,6 +40,7 @@ The agent is highly configurable via environment variables (usually set in `.env
 | `RAG_CHUNK_SIZE` | `1000` | Token size for document splitting. |
 | `MAX_TOOL_LOOPS` | `2` | Safety limit to prevent the agent getting stuck calling tools. |
 | `PRIVACY_MODE` | `true` | If true, sensitive prompts are redacted in logs. |
+| `LLM_MOCK_MODE` | `false` | If true, uses static mock responses. Set to `false` for live AI. |
 
 ## 5. Usage Limits (Hardcoded in `app/usage.py`)
 *Note: These are currently defined in Python, not `.env`, but are key configuration points.*

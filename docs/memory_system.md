@@ -4,9 +4,9 @@ The Social Media Agent utilizes a hybrid memory architecture that combines expli
 
 ## 1. Organic Memory (SQLite)
 
-**File**: `memory/core.py`, `app/processors.py`
+**File**: `memory/core.py`, `app/processors.py`, `app/memory_resolver.py`
 
-Organic memory represents the "facts" and "preferences" the agent learns about the user through conversation. Unlike the raw chat history, these are structured, verified snippets of information.
+Organic memory represents the "facts" and "preferences" the agent learns about the user through conversation. Unlike the raw chat history, these are structured, verified snippets of information. Uses `app/memory_resolver.py` to dynamically fetch strict rules and preferences from SQLite at runtime.
 
 ### Structure
 Stored in the `organic_memories` table:
