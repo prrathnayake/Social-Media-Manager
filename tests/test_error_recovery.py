@@ -51,7 +51,9 @@ class TestErrorRecovery:
         # User: "Generate an image"
         # Missing: subject, action, scene, style, aspect_ratio
         
-        sig = inspect.signature(generate_media_asset.func)
+        # Get function (async compatible)
+        fn = generate_media_asset.func if generate_media_asset.func is not None else generate_media_asset.coroutine
+        sig = inspect.signature(fn)
         required_params = [
             name for name, param in sig.parameters.items()
             if param.default == inspect.Parameter.empty

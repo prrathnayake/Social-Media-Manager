@@ -92,6 +92,48 @@ async def generate_social_content(topic: str, platform: str) -> str:
     logger.info(f"Tool call: generate_social_content(topic={topic}, platform={platform})")
     return await content_gen.generate_content(topic, platform)
 
+@tool
+async def generate_media_asset(
+    subject: str,
+    action: str,
+    scene: str,
+    style: str,
+    aspect_ratio: str,
+    lighting: str = "balanced",
+    camera: str = "standard",
+    must_keep: str = "",
+    must_avoid: str = ""
+) -> str:
+    """
+    Generate an image/video asset using a structured brief.
+    All core fields (subject, action, scene, style, aspect_ratio) must be detailed.
+    
+    Args:
+        subject: The main subject (person, object).
+        action: What is happening / pose.
+        scene: Location and background details.
+        style: Artistic style (e.g., "cinematic", "photorealistic", "illustration").
+        aspect_ratio: Format (e.g., "1:1", "16:9", "9:16").
+        lighting: Lighting conditions (optional).
+        camera: Camera angle/lens (optional).
+        must_keep: Specific elements to include (brand colors, logos).
+        must_avoid: Elements to exclude.
+        
+    Returns:
+        str: URL or path to the generated asset.
+    """
+    # Strict Validation
+    missing = []
+    if not subject or len(subject) < 3: missing.append("subject")
+    if not action or len(action) < 3: missing.append("action")
+    if not scene or len(scene) < 3: missing.append("scene")
+    if not style or len(style) < 3: missing.append("style")
+    
+    if missing:
+        error_msg = f"TRANSITION DENIED: Cannot generate image. Missing required fields: {', '.join(missing)}. Please GATHER these details first."
+        logger.warning(f"Generation blocked: {error_msg}")
+        return error_msg
+
     # Build Prompt via LLM (Nano Banana Pro Optimization)
     try:
         from app.llm_controller import run_llm
