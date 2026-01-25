@@ -133,6 +133,23 @@ class PromptRegistry:
             model_role="utility"
         ))
 
+        # --- TOOL PROMPTS (Isolated, Minimal Context) ---
+        self.register(PromptSpec(
+            call_id="tool.vision.analyze",
+            blocks=["tools/vision_analyze.md"],
+            required_vars=["image_description", "instruction"],
+            context_policy=ContextPolicy.minimal(),  # No memory, no RAG
+            model_role="utility"
+        ))
+        
+        self.register(PromptSpec(
+            call_id="tool.search.summarize",
+            blocks=["tools/search_summarize.md"],
+            required_vars=["search_results", "query"],
+            context_policy=ContextPolicy.minimal(),  # No memory, no RAG
+            model_role="utility"
+        ))
+
         self.register(PromptSpec(
             call_id="pipeline.rating",
             blocks=["default/pipeline/processors.rate.md"],
