@@ -6,12 +6,12 @@ $ErrorActionPreference = "SilentlyContinue"
 $targets = @(
     ".pytest_cache",
     "logs",
-    "data",
-    "memory_faiss",
-    "chats",
     "build",
     "dist"
 )
+
+# IMPORTANT: data/, chats/, and memory_faiss/ are NOT removed by default 
+# as they contain your agent's long-term memory and user project data.
 
 Write-Host "--- Social Media Agent Repository Cleanup ---" -ForegroundColor Cyan
 

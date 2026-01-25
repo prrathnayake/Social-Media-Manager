@@ -22,16 +22,16 @@ def verify_logging():
         return
 
     # Check log file
-    log_path = os.path.join("logs", "llm_calls.log")
+    log_path = os.path.join("data", "llm_gateway.log")
     if os.path.exists(log_path):
-        print(f"SUCCESS: Log file found at {log_path}")
-        with open(log_path, "r") as f:
+        print(f"SUCCESS: Gateway log found at {log_path}")
+        with open(log_path, "r", encoding="utf-8") as f:
             lines = f.readlines()
             print(f"Log file contains {len(lines)} lines.")
             print("Last line preview:")
             print(lines[-1].strip())
     else:
-        print(f"FAILURE: Log file not found at {log_path}")
+        print(f"FAILURE: Gateway log not found at {log_path}")
 
 if __name__ == "__main__":
     verify_logging()

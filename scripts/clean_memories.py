@@ -97,14 +97,16 @@ if __name__ == "__main__":
     # Let's try to detect or use the arg
     
     if len(sys.argv) > 1:
-        target_dir = sys.argv[1]
-    elif os.path.exists(os.path.join(target_dir, "projects", "_default")):
-         target_dir = os.path.join(target_dir, "projects", "_default")
-    elif os.path.exists(os.path.join(target_dir, "project.sqlite3")):
-         pass # Use root data dir
+        target_dirs = [sys.argv[1]]
     else:
-         # Fallback to explicit default we know
-         target_dir = os.path.join(os.path.dirname(__file__), "..", "data", "projects", "_default")
+        # Check for projects/ directory
+        projects_base = os.path.join(settings.data_dir, "projects")
+        if os.path.exists(projects_base):
+            target_dirs = [os.path.join(projects_base, d) for d in os.listdir(projects_base) 
+                          if os.path.isdir(os.path.join(projects_base, d))]
+        else:
+            target_dirs = [settings.data_dir]
 
-    print(f"Cleaning database at: {target_dir}")
-    clean_memories(target_dir)
+    for target_dir in target_dirs:
+        print(f"\n--- Processing project at: {target_dir} ---")
+        clean_memories(target_dir)

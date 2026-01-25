@@ -19,18 +19,30 @@ except ImportError:
     print("Security module not found. Please ensure dependencies are installed.")
     sys.exit(1)
 
-def migrate_db():
+def migrate_all():
     print_step("Initialization", "Checking configuration...")
     
     if not settings.encryption_key:
         print_error("Aborted", "ENCRYPTION_KEY not set in environment.")
         return
 
-    db_path = os.path.join(settings.data_dir, "project.sqlite3")
-    if not os.path.exists(db_path):
-        print_error("Not Found", f"Database not found at {db_path}")
-        return
+    # Find all project databases
+    projects_base = os.path.join(settings.data_dir, "projects")
+    if os.path.exists(projects_base):
+        target_dirs = [os.path.join(projects_base, d) for d in os.listdir(projects_base) 
+                      if os.path.isdir(os.path.join(projects_base, d))]
+    else:
+        target_dirs = [settings.data_dir]
 
+    for target_dir in target_dirs:
+        print(f"\n--- Migrating project at: {target_dir} ---")
+        db_path = os.path.join(target_dir, "project.sqlite3")
+        if os.path.exists(db_path):
+            migrate_db(db_path)
+        else:
+            print(f"Skipping: No database at {db_path}")
+
+def migrate_db(db_path):
     # 1. Backup
     backup_path = db_path + ".bak"
     print_step("Backup", f"Creating backup at {backup_path}...")
@@ -47,15 +59,14 @@ def migrate_db():
         
         count = 0
         for row_id, content in rows:
-            # Check if likely already encrypted (Fernet tokens start with gAAAAA and are base64)
+            if not content: continue
+            # Check if likely already encrypted
             if content.startswith("gAAAAA"):
                 continue
                 
             encrypted = crypto.encrypt(content)
             cursor.execute("UPDATE messages SET content=? WHERE id=?", (encrypted, row_id))
             count += 1
-            if count % 100 == 0:
-                print(f"  Processed {count} messages...")
         print(f"  Updated {count} messages.")
 
         # 3. Encrypt Organic Memories
@@ -65,6 +76,7 @@ def migrate_db():
         
         count = 0
         for row_id, content in rows:
+            if not content: continue
             if content.startswith("gAAAAA"):
                 continue
             
@@ -80,6 +92,7 @@ def migrate_db():
         
         count = 0
         for cid, summary in rows:
+            if not summary: continue
             if summary.startswith("gAAAAA"):
                 continue
                 
@@ -89,13 +102,15 @@ def migrate_db():
         print(f"  Updated {count} summaries.")
 
         conn.commit()
-        print_step("Success", "Database encryption complete.")
+        print_step("Success", f"Database encryption complete for {os.path.basename(os.path.dirname(db_path))}")
         
     except Exception as e:
         conn.rollback()
         print_error("Failed", f"Migration failed: {e}")
         print("Restoring backup...")
         shutil.copy2(backup_path, db_path)
+    finally:
+        conn.close()
 
 if __name__ == "__main__":
-    migrate_db()
+    migrate_all()
