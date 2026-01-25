@@ -1,17 +1,24 @@
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, AsyncMock
 from langchain_core.messages import AIMessage
 from app.scope import ScopeGuardian, Scope
 
-class TestScopeGuardian(unittest.TestCase):
+class TestScopeGuardian(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.mock_llm = MagicMock()
+        # Mock run_llm inside ScopeGuardian.classify? 
+        # ScopeGuardian calls run_llm which is imported. We need to patch run_llm.
+        # But wait, ScopeGuardian takes llms in init but uses run_llm from module?
+        # Looking at app/scope.py: 
+        #   from app.llm_controller import run_llm
+        #   resp_msg, _ = await run_llm(...)
+        # So we must patch app.scope.run_llm.
         self.guardian = ScopeGuardian(self.mock_llm)
 
-    def test_social_media_classification(self):
+    async def test_social_media_classification(self):
         """Test strict social media logic."""
-        # Mock LLM returning valid JSON
-        self.mock_llm.invoke.return_value = AIMessage(content='''
+        # Mock response tuple (message, meta)
+        mock_msg = AIMessage(content='''
         {
             "scope": "SOCIAL_MEDIA_RELATED",
             "reasoning": "User asked for a tweet.",
@@ -19,12 +26,15 @@ class TestScopeGuardian(unittest.TestCase):
         }
         ''')
         
-        result = self.guardian.classify("Write a tweet about AI")
-        self.assertEqual(result["scope"], "SOCIAL_MEDIA_RELATED")
+        with patch('app.scope.run_llm', new_callable=AsyncMock) as mock_run:
+            mock_run.return_value = (mock_msg, {})
+            
+            result = await self.guardian.classify("Write a tweet about AI")
+            self.assertEqual(result["scope"], "SOCIAL_MEDIA_RELATED")
         
-    def test_out_of_scope_classification(self):
+    async def test_out_of_scope_classification(self):
         """Test out of scope logic."""
-        self.mock_llm.invoke.return_value = AIMessage(content='''
+        mock_msg = AIMessage(content='''
         ```json
         {
             "scope": "OUT_OF_SCOPE",
@@ -34,39 +44,25 @@ class TestScopeGuardian(unittest.TestCase):
         ```
         ''')
         
-        result = self.guardian.classify("Explain quantum physics")
-        self.assertEqual(result["scope"], "OUT_OF_SCOPE")
-        self.assertEqual(result["suggested_redirect"], "Write a post about science?")
+        with patch('app.scope.run_llm', new_callable=AsyncMock) as mock_run:
+            mock_run.return_value = (mock_msg, {})
+            
+            result = await self.guardian.classify("Explain quantum physics")
+            self.assertEqual(result["scope"], "OUT_OF_SCOPE")
+            self.assertEqual(result["suggested_redirect"], "Write a post about science?")
 
-    def test_json_parsing_resilience(self):
+    async def test_json_parsing_resilience(self):
         """Test handling of poorly formatted JSON."""
-        # Missing brackets or extra text
-        self.mock_llm.invoke.return_value = AIMessage(content='''
-        Here is the JSON:
-        {
-            "scope": "AMBIGUOUS",
-            "reasoning": "Vague request.", 
-            "suggested_redirect": null
-        }
-        ''')
+        # Mock failure response
+        mock_msg = AIMessage(content='I am not outputting JSON')
         
-        # Our parsing logic should ideally handle this if it extracts { ... } 
-        # But the current implementation checks for ```json or just loads. 
-        # If it fails, checks Exception handling.
-        
-        # NOTE: The current simple implementation might fail this if no code blocks are used but extra text exists.
-        # Let's see if our implementation is robust enough (it strips, looks for ```json).
-        # If it fails, it returns the error dict.
-        
-        # Let's adjust the test to what we implemented:
-        # Implementation: if starts with ```json ... 
-        
-        # Let's mock a FAILURE case first to test the fallback.
-        self.mock_llm.invoke.return_value = AIMessage(content='I am not outputting JSON')
-        
-        result = self.guardian.classify("Bad input")
-        self.assertEqual(result["scope"], "AMBIGUOUS")
-        self.assertIn("error", result["reasoning"])
+        with patch('app.scope.run_llm', new_callable=AsyncMock) as mock_run:
+            mock_run.return_value = (mock_msg, {})
+            
+            result = await self.guardian.classify("Bad input")
+            # Should fail safe to AMBIGUOUS or similar per implementation
+            self.assertEqual(result["scope"], "AMBIGUOUS")
+            self.assertIn("error", result["reasoning"])
 
 if __name__ == '__main__':
     unittest.main()

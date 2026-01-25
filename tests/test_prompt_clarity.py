@@ -7,7 +7,8 @@ from unittest.mock import MagicMock, patch
 from agents.media_processor import MediaProcessor
 
 
-class TestPromptClarity(unittest.TestCase):
+
+class TestPromptClarity(unittest.IsolatedAsyncioTestCase):
     """Test suite for prompt clarity in image generation"""
     
     def setUp(self):
@@ -37,13 +38,14 @@ class TestPromptClarity(unittest.TestCase):
         self.assertIn('style', params)
         self.assertIn('aspect_ratio', params)
     
-    def test_detailed_prompt_construction(self):
+    async def test_detailed_prompt_construction(self):
         """Test that detailed inputs create precise, constraint-based prompts"""
         from app.agent_tools import generate_media_asset
         
         # Patch at the correct level - where media_proc is imported in agent_tools
         with patch('app.agent_tools.media_proc.generate_media', return_value="https://cdn.example.com/test.png") as mock_gen:
-            result = generate_media_asset.func(
+            func = generate_media_asset.func if generate_media_asset.func else generate_media_asset.coroutine
+            result = await func(
                 subject="A professional woman in business attire",
                 action="giving a presentation with confident posture",
                 scene="modern conference room with glass walls and city view",
@@ -91,14 +93,15 @@ class TestPromptClarity(unittest.TestCase):
         for field in required:
             self.assertIn(field, details)
     
-    def test_final_prompt_is_precise_and_constraint_based(self):
+    async def test_final_prompt_is_precise_and_constraint_based(self):
         """Test that the final prompt sent to Nano Banana is precise and includes constraints"""
         from app.agent_tools import generate_media_asset
         
         # Patch at the correct level - where media_proc is imported in agent_tools
         with patch('app.agent_tools.media_proc.generate_media', return_value="https://cdn.example.com/car.png") as mock_gen:
             # Call with complete details
-            generate_media_asset.func(
+            func = generate_media_asset.func if generate_media_asset.func else generate_media_asset.coroutine
+            await func(
                 subject="Red sports car",
                 action="speeding on highway",
                 scene="desert landscape at sunset",
