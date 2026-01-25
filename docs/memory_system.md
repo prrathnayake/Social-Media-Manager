@@ -23,6 +23,13 @@ Stored in the `organic_memories` table:
     *   **Blocklist Filter**: Rejects transient languages like "I think", "maybe", "Option A", "User chose".
     *   **Source Verification**: Ensures the fact is actually supported by the user's text (anti-hallucination).
 
+### Solving the Context Limit
+Organic memory operates as the solution to the "Context Window" problem:
+
+1.  **Signal vs. Noise**: Standard chat history is 90% conversational noise. Organic memory extracts the 10% signal (facts), compressing gigabytes of chat into kilobytes of structured data.
+2.  **Retrieval, Not Re-reading**: Instead of re-reading the entire history (expensive), the agent uses semantic search to find only the specific constraint relevant to the current task.
+3.  **Cross-Session Continuity**: Since memories are stored in the database, the agent "remembers" your brand colors or scheduling preferences even if you start a completely new chat session weeks later.
+
 ## 2. RAG System (FAISS)
 
 **File**: `app/rag.py`
