@@ -46,27 +46,15 @@ class GuardedChatOpenAI:
     """Wrapper that enforces PolicyGuard on input/output."""
     def __init__(self, llm: ChatOpenAI):
         self.llm = llm
-        
+
     def invoke(self, input: Any, config: Optional[Dict] = None, **kwargs: Any) -> Any:
         # 1. Sanitize Input
-        # Input can be string or list of messages
         messages = input if isinstance(input, list) else [HumanMessage(content=str(input))]
         sanitized_messages = []
         for m in messages:
             if isinstance(m.content, str):
                 safe_text, report = PolicyGuard.sanitize(m.content)
-                if report:
-                    logger.info(f"PolicyGuard redacted input: {report}")
-                # Create copy of message with sanitized content
-                # We can't easily modify immutable messages, so reconstruct
-                if isinstance(m, SystemMessage):
-                    sanitized_messages.append(SystemMessage(content=safe_text))
-                elif isinstance(m, HumanMessage):
-                    sanitized_messages.append(HumanMessage(content=safe_text))
-                elif isinstance(m, AIMessage):
-                    sanitized_messages.append(AIMessage(content=safe_text, tool_calls=m.tool_calls))
-                else:
-                    sanitized_messages.append(m) # Fallback
+                sanitized_messages.append(type(m)(content=safe_text))
             else:
                 sanitized_messages.append(m)
                 
@@ -76,9 +64,27 @@ class GuardedChatOpenAI:
         # 3. Filter Output
         if isinstance(response, AIMessage) and isinstance(response.content, str):
             safe_content, blocked = PolicyGuard.filter_output(response.content)
-            if blocked:
-                logger.warning("PolicyGuard blocked response content.")
-            # Modifying response content
+            response.content = safe_content
+            
+        return response
+
+    async def ainvoke(self, input: Any, config: Optional[Dict] = None, **kwargs: Any) -> Any:
+        # 1. Sanitize Input
+        messages = input if isinstance(input, list) else [HumanMessage(content=str(input))]
+        sanitized_messages = []
+        for m in messages:
+            if isinstance(m.content, str):
+                safe_text, report = PolicyGuard.sanitize(m.content)
+                sanitized_messages.append(type(m)(content=safe_text))
+            else:
+                sanitized_messages.append(m)
+                
+        # 2. Invoke Real LLM (Async)
+        response = await self.llm.ainvoke(sanitized_messages, config, **kwargs)
+        
+        # 3. Filter Output
+        if isinstance(response, AIMessage) and isinstance(response.content, str):
+            safe_content, blocked = PolicyGuard.filter_output(response.content)
             response.content = safe_content
             
         return response
@@ -98,22 +104,12 @@ class GuardedRunnable:
         self.runnable = runnable
         
     def invoke(self, input: Any, config: Optional[Dict] = None, **kwargs: Any) -> Any:
-        # Same sanitization logic - optimize logic sharing later
         messages = input if isinstance(input, list) else [HumanMessage(content=str(input))]
         sanitized_messages = []
         for m in messages:
             if isinstance(m.content, str):
                 safe_text, report = PolicyGuard.sanitize(m.content)
-                if report:
-                    logger.info(f"PolicyGuard redacted input: {report}")
-                if isinstance(m, SystemMessage):
-                    sanitized_messages.append(SystemMessage(content=safe_text))
-                elif isinstance(m, HumanMessage):
-                    sanitized_messages.append(HumanMessage(content=safe_text))
-                elif isinstance(m, AIMessage):
-                    sanitized_messages.append(AIMessage(content=safe_text, tool_calls=m.tool_calls))
-                else:
-                    sanitized_messages.append(m)
+                sanitized_messages.append(type(m)(content=safe_text))
             else:
                 sanitized_messages.append(m)
                 
@@ -121,8 +117,24 @@ class GuardedRunnable:
         
         if isinstance(response, AIMessage) and isinstance(response.content, str):
             safe_content, blocked = PolicyGuard.filter_output(response.content)
-            if blocked:
-                logger.warning("PolicyGuard blocked response content.")
+            response.content = safe_content
+            
+        return response
+
+    async def ainvoke(self, input: Any, config: Optional[Dict] = None, **kwargs: Any) -> Any:
+        messages = input if isinstance(input, list) else [HumanMessage(content=str(input))]
+        sanitized_messages = []
+        for m in messages:
+            if isinstance(m.content, str):
+                safe_text, report = PolicyGuard.sanitize(m.content)
+                sanitized_messages.append(type(m)(content=safe_text))
+            else:
+                sanitized_messages.append(m)
+                
+        response = await self.runnable.ainvoke(sanitized_messages, config, **kwargs)
+        
+        if isinstance(response, AIMessage) and isinstance(response.content, str):
+            safe_content, blocked = PolicyGuard.filter_output(response.content)
             response.content = safe_content
             
         return response

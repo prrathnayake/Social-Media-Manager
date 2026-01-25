@@ -8,6 +8,7 @@ from app.logger import get_logger
 
 logger = get_logger()
 
+from app.config import settings
 from app.llms import LLMs, select_model
 from app.llm_controller import run_llm
 

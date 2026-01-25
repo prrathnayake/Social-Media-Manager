@@ -903,16 +903,30 @@ def build_graph(
         # Note: We bind tools every time now. Overhead is negligible.
         llm_executable = selected_llm.bind_tools(tools)
         
+        # Prepare all variables required by agent.system Spec
+        # These must match exactly what PromptRegistry expects for 'agent.system'
+        variables = {
+            "summary": state.get("summary", "") or "No summary.",
+            "retrieved_docs": state.get("retrieved_docs", "") or "No docs.",
+            "retrieved_memories": state.get("organic_memories", "") or "No memories.",
+            "pinned_memories": state.get("pinned_memories", "") or "No pinned memories.",
+            "image_brief": json.dumps(state.get("image_brief", {}), indent=2),
+            "verified_notes": state.get("verified_notes", "") or "No research.",
+            "design_patterns": state.get("design_patterns", "") or "No patterns.",
+            "prompt_state_lower": state.get("prompt_state", "GATHERING").lower(),
+            "recent_messages": state.get("recent", []),
+            "user_input": state["user_input"],
+            "active_project": os.path.basename(project_dir)
+        }
+
         try:
             from app.llm_controller import run_llm
             response_msg, meta = await run_llm(
-                call_id="agent.system", # Or hooks.generate?
-                variables={
-                    "user_input": state["user_input"],
-                    "state": state
-                },
+                call_id="agent.system", 
+                variables=variables,
+                state=state,
                 messages=state["messages"],
-                tools=tools, # Pass tools for binding
+                tools=tools,
                 packet=packet
             )
             return {"messages": [response_msg]}

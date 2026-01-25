@@ -1,5 +1,9 @@
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
+import os
+import sqlite3
+import json
 from app.logger import get_logger
+from memory.core import MemoryStore
 
 logger = get_logger()
 
@@ -14,8 +18,7 @@ class MemoryResolver:
     
     def resolve(self, query: str, state: Dict[str, Any], spec: Any) -> Dict[str, Any]:
         """
-        Returns a dictionary of variables to inject into the prompt,
-        specifically populating 'memory_user', 'resolved_choices', 'verified_facts'.
+        Returns a dictionary of variables to inject into the prompt.
         """
         policy = spec.memory_policy
         domains = spec.memory_domains
@@ -26,100 +29,96 @@ class MemoryResolver:
             "memory_user": "",
             "resolved_choices": "",
             "verified_facts": "",
-            "_meta_memory_ids": [] # For logging
+            "_meta_memory_ids": []
         }
         
         if policy == "off":
             return result
 
+        # --- Access Memory Stores ---
+        project_dir = state.get("project_dir")
+        if not project_dir:
+            from app.config import settings
+            project_dir = settings.data_dir
+            
+        db_path = os.path.join(project_dir, "project.sqlite3")
+        store = None
+        if os.path.exists(db_path):
+            try:
+                store = MemoryStore(db_path)
+            except Exception as e:
+                logger.warning(f"Failed to open MemoryStore: {e}")
+
         # ---------------------------------------------------------
-        # 1. Resolved Choices (Deterministic Pre-check)
+        # 1. Resolved Choices (Deterministic Lookup)
         # ---------------------------------------------------------
-        # Check if user query implies "use previous choices" OR if we are in a flow 
-        # that demands them.
-        # For this prototype, we mock the DB lookup.
-        
-        resolved_text = self._fetch_resolved_choices(query, domains)
-        result["resolved_choices"] = resolved_text
+        if store:
+            resolved_text = self._fetch_resolved_choices(query, store)
+            result["resolved_choices"] = resolved_text
         
         # ---------------------------------------------------------
         # 2. Strict / Minimal Logic
         # ---------------------------------------------------------
         if policy == "minimal":
-            # Just resolved choices, maybe 1 top preference if critical
+            # Potentially add top 1 preference if critical
             pass
             
         elif policy == "strict":
-            # a) Hard Rules (Must Follow)
-            rules = self._fetch_items("rule", domains)
+            # Prefer using already retrieved memories from state if available
+            stored_memories = state.get("organic_memories", "")
             
-            # b) Preferences (relevant to query)
-            prefs = self._fetch_items("preference", domains, limit=5)
-            
-            # c) Facts (Research)
-            facts = self._fetch_items("fact", domains, limit=3)
+            # If state has no memories, but we have a store, fetch them (Non-semantic fallback)
+            if not stored_memories and store:
+                # Fetch distinct categories
+                rules = self._fetch_items_by_type(store, "brand_rule", limit=5)
+                prefs = self._fetch_items_by_type(store, "preference", limit=5)
+                facts = self._fetch_items_by_type(store, "fact", limit=3)
 
-            # Assemble 'memory_user' block
-            memory_block = []
-            if rules:
-                memory_block.append("## STRICT RULES")
-                memory_block.extend([f"- {r}" for r in rules])
+                memory_block = []
+                if rules:
+                    memory_block.append("## STRICT RULES")
+                    memory_block.extend([f"- {r}" for r in rules])
+                if prefs:
+                    memory_block.append("## USER PREFERENCES")
+                    memory_block.extend([f"- {p}" for p in prefs])
                 
-            if prefs:
-                memory_block.append("## USER PREFERENCES")
-                memory_block.extend([f"- {p}" for p in prefs])
-                
-            result["memory_user"] = "\n".join(memory_block)
-            
-            # Assemble 'verified_facts' block
-            if facts:
-                 result["verified_facts"] = "\n".join([f"- {f}" for f in facts])
-            
-            # Record IDs (Mocking IDs for now)
-            result["_meta_memory_ids"] = [f"mock_id_{i}" for i in range(len(rules) + len(prefs))]
+                result["memory_user"] = "\n".join(memory_block)
+                if facts:
+                    result["verified_facts"] = "\n".join([f"- {f}" for f in facts])
+            else:
+                # Use what the graph already retrieved semantically
+                result["memory_user"] = stored_memories
 
         return result
 
-    def _fetch_resolved_choices(self, query: str, domains: List[str]) -> str:
+    def _fetch_resolved_choices(self, query: str, store: MemoryStore) -> str:
         """
-        Deterministic logic to find standard setup.
-        In real app, query DB for 'type=setup' or 'type=template'.
+        Check for 'setup' or 'standard_choice' records in the DB.
         """
-        # Detection logic (simplistic for now)
-        if "use my previous choices" in query.lower() or "standard setup" in query.lower():
-            return "Using saved standard setup: TikTok, IG Reels, YouTube Shorts; Output: Trends Brief + 3 Concepts."
-        
-        # If we have a stored choice in state (not implemented yet), use it.
-        return "No saved choices found."
+        try:
+            # Query the organic_memories table for setup-type items
+            cur = store.conn.execute(
+                "SELECT content FROM organic_memories WHERE type IN ('setup', 'standard_choice') AND is_active=1 LIMIT 1"
+            )
+            row = cur.fetchone()
+            if row:
+                return f"Using saved preference: {row[0]}"
+        except Exception:
+            pass
+            
+        return "No specific standard setup found for this project."
 
-    def _fetch_items(self, item_type: str, domains: List[str], limit: int = 10) -> List[str]:
-        """
-        Fetch items from vector store/DB filtering by type and domain.
-        MOCK IMPLEMENTATION.
-        """
-        # Mock Database
-        db = [
-            {"type": "rule", "content": "No hashtags unless requested", "tags": ["style"]},
-            {"type": "rule", "content": "Use 80s synthwave aesthetics", "tags": ["image_editing"]}, # Nano Banana
-            {"type": "preference", "content": "Prefer short punchy sentences", "tags": ["style"]},
-            {"type": "fact", "content": "Video gets 3x engagement", "tags": ["stats"]},
-        ]
-        
-        filtered = []
-        for item in db:
-            if item["type"] == item_type:
-                # Domain Overlap Check
-                # If item has tags, and spec has domains, there must be overlap.
-                # If spec domains is ["all"], include all.
-                if "all" in domains:
-                    filtered.append(item["content"])
-                    continue
-                
-                # Check intersection
-                if any(tag in domains for tag in item.get("tags", [])):
-                    filtered.append(item["content"])
-        
-        return filtered[:limit]
+    def _fetch_items_by_type(self, store: MemoryStore, item_type: str, limit: int = 10) -> List[str]:
+        """Fetch items from SQLite by type."""
+        try:
+            cur = store.conn.execute(
+                "SELECT content FROM organic_memories WHERE type=? AND is_active=1 ORDER BY created_at DESC LIMIT ?",
+                (item_type, limit)
+            )
+            return [row[0] for row in cur.fetchall()]
+        except Exception as e:
+            logger.warning(f"Failed to fetch {item_type} from DB: {e}")
+            return []
 
 # Singleton
 resolver = MemoryResolver()

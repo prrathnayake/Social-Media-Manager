@@ -145,8 +145,20 @@ async def run_llm(
 
 def _mock_model_execution(prompt: str, call_id: str, variables: Dict[str, Any]) -> str:
     """Enhanced mock LLM response for testing and E2E."""
+    if call_id == "controller":
+        return json.dumps({
+            "next_node": "research_gate",
+            "execution_mode": "COLLECTING",
+            "approval_required": False,
+            "awaiting_user": False,
+            "questions": [],
+            "confidence": 0.9,
+            "reason": "Mock decision: start research."
+        })
     if call_id == "pipeline.research_gate":
-        return json.dumps({"needs_research": False, "queries": [], "reason": "Subject already well-defined."})
+        return json.dumps({"needs_research": True, "queries": ["zyvrix logo trends", "zyvrix tech brand"], "reason": "Researching Zyvrix tech."})
+    if call_id == "pipeline.inspiration_gate":
+        return json.dumps({"needs_inspiration": True, "queries": ["tech logo design inspiration"], "reason": "Looking for designs."})
     if call_id == "intent.clarify":
         return json.dumps({
             "intent": variables.get("current_intent", "CHAT_ONLY"),
