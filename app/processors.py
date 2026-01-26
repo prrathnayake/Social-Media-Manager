@@ -1,5 +1,8 @@
 from __future__ import annotations
 import json
+import asyncio
+import random
+import time
 from typing import List, Dict, Any, Optional
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -389,33 +392,90 @@ class ControlDecision(BaseProcessor):
         
         # --- 2. LLM DECISION (For COLLECTING/PROPOSING) ---
         
-        try:
-            # Inject Inspiration Latch info into constraints
-            constraints = packet.get("constraints", [])
-            if packet.get("inspiration_done"):
-                constraints.append("Block inspiration_gate (already done).")
-            if packet.get("research_done"):
-                constraints.append("Block research_gate (already done).")
-
-            response_msg, meta = await run_llm(
-                call_id="controller",
-                variables={
+        # Retry Loop Configuration
+        max_retries = 3
+        
+        for attempt in range(max_retries):
+            try:
+                # Inject Inspiration Latch info into constraints
+                constraints = packet.get("constraints", [])
+                if packet.get("inspiration_done"):
+                    constraints.append("Block inspiration_gate (already done).")
+                if packet.get("research_done"):
+                    constraints.append("Block research_gate (already done).")
+                
+                # Dynamic Variables
+                user_msg = packet.get("user_message", "").strip().lower()
+                run_vars = {
                     "execution_mode": current_mode,
-                    "user_message": packet.get("user_message", ""),
-                    "missing_fields": packet.get("missing_fields", []),
-                    "constraints": constraints
-                },
-                messages=[
-                    SystemMessage(content="Analyzing state..."), # Placeholder
-                    HumanMessage(content=packet.get("user_message", ""))
-                ] if not settings.llm_mock_mode else None,
-                packet=packet,
-                llms=self.llms
-            )
-            data = self._parse_json(response_msg.content)
-        except Exception as e:
-            logger.error(f"Controller LLM failed: {e}")
-            return self._fallback_decision(packet, reason=str(e))
+                    "user_message": user_msg,
+                    "constraints": constraints,
+                    "clarification_attempts": clarification_attempts,
+                    "intent_id": current_intent_id
+                }
+                
+                # RETRY STRATEGY: Inject strict instructions on retry
+                messages_override = None
+                if attempt > 0:
+                     logger.warning(f"ControlDecision Retry {attempt}/{max_retries} (Jittering)")
+                     # Jittered backoff: 150-400ms
+                     await asyncio.sleep(random.uniform(0.15, 0.40))
+                     
+                     # Append strict instruction to USER message to force attention
+                     strict_instruction = "\n\nCRITICAL: Previous response was invalid. Output MUST be a single valid JSON object. No markdown. No text."
+                     # We only modify the variable passed to the prompt builder
+                     run_vars["user_message"] = user_msg + strict_instruction
+
+                response_msg, meta = await run_llm(
+                    call_id="control_decision", # Ensure accurate call_id
+                    variables=run_vars,
+                    llms=self.llms
+                )
+                
+                # Robust Parsing
+                clean_content = response_msg.content.strip()
+                # strip markdown code blocks
+                if "```" in clean_content:
+                    import re
+                    clean_content = re.sub(r"```[a-zA-Z]*\n", "", clean_content)
+                    clean_content = re.sub(r"\n```", "", clean_content)
+                    clean_content = clean_content.strip("` \n")
+                
+                data = self._parse_json(clean_content)
+                
+                # SCHEMA VALIDATION
+                required_keys = ["next_node", "execution_mode"]
+                missing = [k for k in required_keys if k not in data]
+                if missing:
+                    raise ValueError(f"Missing required keys: {missing}")
+
+                # If successful, break retry loop to proceed to Post-Processing
+                break
+                
+            except Exception as e:
+                # SAFE LOGGING
+                timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+                raw_content = response_msg.content if 'response_msg' in locals() else "N/A"
+                truncated = raw_content[:4000] 
+                
+                log_entry = json.dumps({
+                    "timestamp": timestamp,
+                    "call_id": "control_decision", 
+                    "attempt": attempt + 1,
+                    "error": str(e),
+                    "raw_output": truncated
+                })
+                
+                try:
+                    with open("data/controller_failures.log", "a", encoding="utf-8") as f:
+                        f.write(log_entry + "\n")
+                except Exception:
+                    pass 
+
+                if attempt == max_retries - 1:
+                    logger.error(f"Controller exhausted retries: {e}")
+                    # LOUD FAILURE: Fallback
+                    return self._fallback_decision(packet, reason=f"Controller Error: {str(e)}")
             
         # --- 3. POST-LLM VALIDATION ---
         
