@@ -32,7 +32,7 @@ from app.usage import UsageGuard, UnitType, QuotaExceededError
 # Initialize logger
 logger = get_logger()
 
-class State(TypedDict):
+class State(TypedDict, total=False):
     """
     TypedDict defining the state structure for the LangGraph workflow.
     """
@@ -41,6 +41,9 @@ class State(TypedDict):
     
     # LangGraph message history (for tool looping)
     messages: Annotated[List[BaseMessage], add_messages]
+    
+    # Transient prompt construction (prevents duplication)
+    compiled_messages: List[BaseMessage]
     
     # --- Controller State ---
     route: str | None                     # chosen by controller
@@ -62,7 +65,7 @@ class State(TypedDict):
     organic_memories: str 
     pinned_memories: str
     summary: str
-    preferences: str
+    preferences: dict                     # Changed from str to dict
     recent: List[Tuple[str, str]]
     image_brief: dict 
     
@@ -87,21 +90,31 @@ class State(TypedDict):
     # Phase 8: Intent Latching
     intent_confirmed: bool
     confirmed_intent: str 
+    detected_intent: str                  # Added missing
     target_platform: str
+    delegated: bool                       # Added missing
     
     # Phase 12: Auth & Multi-tenancy
     user_id: str
     user_tier: str
+    project_dir: str                      # Added missing
     
     # Research loop prevention
     research_done: bool
     research_attempts: int
+    inspiration_done: bool                # Added missing
 
     # Phase 14: Autonomous Confidence & Logic
     clarification_attempts: int  # Count per intent
     confidence: float            # Hybrid confidence score (0.0 - 1.0)
     intent_id: str               # Current active intent hash
     last_intent_id: str          # Previous intent hash (for reset logic)
+    
+    tool_fatal_error: bool       # Added missing
+    
+    # Lists
+    research_queries: List[str]
+    inspiration_queries: List[str]
 
 
 # --- ROUTING LOGIC ---
@@ -276,11 +289,10 @@ def build_graph(
                 scratch = state.get("scratch", {})
                 scratch.update(BRAND_DEFAULTS)
                 state["scratch"] = scratch
-                return state
-
         # --- DETERMINISTIC GENERATION ROUTING (Force Execute with Spec Check) ---
         # If intent confirmed and user says "Generate", check specs and go.
-        if state.get("intent_confirmed") and is_confirmation(user_input):
+        # Uses strict is_execute_command to avoid accidental triggers
+        if state.get("intent_confirmed") and is_execute_command(user_input):
             # Check for specs
             has_specs = False
             # Check Image Brief
@@ -304,6 +316,8 @@ def build_graph(
         # --- SHORT TOKEN BYPASS (Context-Aware) ---
         # If we asked a question (awaiting_user=True) and get a short answer, 
         # assume it's an option selection and skip Clarifier/LLM overhead if clear.
+        should_skip_clarifier = False
+        
         if state.get("awaiting_user") and len(user_input) < 5:
              # Check if it looks like an option (A, B, 1, 2)
              import re
@@ -314,22 +328,20 @@ def build_graph(
                  scratch["selected_option"] = user_input.strip().upper()
                  state["scratch"] = scratch
                  
-                 # Continue to LLM to process the selection (so it understands what "A" means)
-                 # We DO NOT route to store_answer, we let the Controller LLM integrate this into state.
-                 # But we skip IntentClarifier because "A" is ambiguous without context.
-                 # Proceed to next block (skip clarifier logic)
-                 pass
+                 # Mark as responded
+                 state["awaiting_user"] = False
+                 should_skip_clarifier = True
              else:
-                 # Run clarifier if short but not single char (e.g. "Yes" might need clarification if ambiguous)
                  pass
-        else:
+        
+        if not should_skip_clarifier:
              # Normal Intent Clarifier Logic
              from app.processors import IntentClarifier, needs_intent_clarification
              current_confidence = state.get("confidence", 0.5)
             
              if needs_intent_clarification(user_input, current_confidence):
-            logger.info("Controller: Ambiguous input detected, running intent clarifier")
-            clarifier = IntentClarifier(llms)
+                 logger.info("Controller: Ambiguous input detected, running intent clarifier")
+                 clarifier = IntentClarifier(llms)
             
             # Get last question from scratch or messages
             last_question = state.get("scratch", {}).get("next_questions", [""])[0] if state.get("scratch", {}).get("next_questions") else ""
@@ -496,12 +508,15 @@ def build_graph(
         return None
 
     # Short response detection (confirmation keywords)
-    CONFIRMATION_TOKENS = {
+    EXECUTE_TOKENS = {
         "yes", "yep", "yeah", "sure", "ok", "okay", "go", "do it",
-        "instagram", "tiktok", "linkedin", "twitter", "facebook", "youtube", "visuals",
-        "post", "ad", "story", "reel", "profile", "banner", "thumbnail", "render",
+        "post", "ad", "story", "reel", "profile", "banner", "thumbnail",
         "use my prompt", "use it", "generate", "create it", "confirm", "make it",
-        "go ahead", "generate now", "proceed", "execute"
+        "go ahead", "generate now", "proceed", "execute", "visuals", "render"
+    }
+    
+    PLATFORM_TOKENS = {
+        "instagram", "tiktok", "linkedin", "twitter", "facebook", "youtube"
     }
     
     # "You decide" escape hatch - skip further clarification
@@ -513,7 +528,13 @@ def build_graph(
     def is_confirmation(text: str) -> bool:
         """Check if user message is a short confirmation answer."""
         text_lower = text.lower().strip()
-        return len(text_lower) < 30 and any(tok in text_lower for tok in CONFIRMATION_TOKENS)
+        # Only check execute tokens for confirmation, not platforms
+        return len(text_lower) < 30 and any(tok in text_lower for tok in EXECUTE_TOKENS)
+    
+    def is_execute_command(text: str) -> bool:
+        """Strict check for execution command tokens."""
+        text_lower = text.lower().strip()
+        return any(tok in text_lower for tok in EXECUTE_TOKENS)
     
     def is_no_clarify(text: str) -> bool:
         """Check if user wants to skip clarification (you decide)."""
@@ -522,9 +543,8 @@ def build_graph(
     
     def extract_platform(text: str) -> str | None:
         """Extract platform name from text."""
-        platforms = {"instagram", "tiktok", "linkedin", "twitter", "facebook", "youtube"}
         text_lower = text.lower()
-        for p in platforms:
+        for p in PLATFORM_TOKENS:
             if p in text_lower:
                 return p
         return None
@@ -949,11 +969,12 @@ def build_graph(
             
             final_messages = [system_msg] + history_msgs + [HumanMessage(content=state["user_input"])]
             
-            return {"messages": final_messages}
+            # Use compiled_messages to prevent LangGraph from appending valid history logic twice
+            return {"compiled_messages": final_messages}
         except Exception as e:
             logger.error(f"Failed to build prompt: {e}", exc_info=True)
             # Fail gracefully by providing a basic error prompt
-            return {"messages": [HumanMessage(content=state["user_input"])]}
+            return {"compiled_messages": [HumanMessage(content=state["user_input"])]}
 
     async def generate_node(state: State) -> State:
         """Execute the LLM with current messages."""
@@ -1008,7 +1029,7 @@ def build_graph(
                 call_id="agent.system", 
                 variables=variables,
                 state=state,
-                messages=state["messages"],
+                messages=state.get("compiled_messages") or state["messages"],
                 tools=tools,
                 packet=packet,
                 llms=llms
