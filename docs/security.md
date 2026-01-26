@@ -37,3 +37,22 @@ To keep the agent focused and efficient, a dedicated T0 (lightweight) LLM call c
 *   **Quotas**: Users have daily/monthly limits on "Work Units".
 *   **Cost Awareness**: Different actions cost different amounts (e.g., Research = 5 units, Search = 1 unit).
 *   **Hard Limits**: The system throws a `QuotaExceededError` if limits are hit.
+
+## 5. Tool Gateway (Defense-in-Depth)
+**Files**: `app/llm_controller.py` (Layer 1), `app/graph.py` (Layer 2)
+
+We implement strictly gated tool access to prevent the LLM from executing unauthorized actions:
+*   **Layer 1 (Gateway)**: Filters tools *before* they are bound to the LLM. 
+    *   **Prefix Block**: Utility calls (e.g., `controller.`, `intent.`) are barred from all tools.
+    *   **Mode Gate**: Unsafe tools (e.g., `generate_media`, `schedule_post`) are only enabled in `EXECUTE` mode.
+    *   **Spec Gate**: Tools are disabled if mandatory brief fields (e.g., `brand_name`) are missing.
+*   **Layer 2 (Execution)**: Validates every tool call *at the runtime junction*.
+    *   **Policy Check**: Re-verifies tool against the domain allowlist.
+    *   **Schema Check**: Rejects tool calls with unknown arguments (detects prompt injection).
+
+## 6. Brief Safety (Data Integrity)
+**File**: `app/specs.py`
+
+To prevent "Prompt Stuffing" and injection via structured data:
+*   **Nesting Limit**: Recursively rejects patches with a nesting depth > 2.
+*   **Length Limit**: Enforces a 300-character cap on individual string values.

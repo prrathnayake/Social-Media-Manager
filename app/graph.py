@@ -31,6 +31,8 @@ from app.config import settings
 from app.prompts import get_summarize_prompt
 from app.usage import UsageGuard, UnitType, QuotaExceededError
 from app.guards import is_approval, is_delegation, BRAND_DEFAULTS
+from app.specs import DOMAINS, UNKNOWN_DOMAIN, DOMAIN_MIN_SPEC, DOMAIN_DEFAULTS, validate_and_patch_domain_brief
+from app.domain_tools import detect_domain, detect_job_type, extract_brief_patch
 
 # Initialize logger
 logger = get_logger()
@@ -85,6 +87,13 @@ class State(TypedDict, total=False):
     intent_id: str
     last_intent_id: str
     tool_fatal_error: bool
+
+    # --- Creative Domain Taxonomy ---
+    creative_domain: str
+    domain_confidence: float
+    job_type: str | None
+    domain_brief: dict
+    domain_missing_fields: List[str]
 
 # --- GLOBALS (Initialized in build_graph) ---
 _llms = None
@@ -156,6 +165,10 @@ def build_decision_packet(state: State, user_msg: str) -> dict:
         "scratch": {k:v for k,v in state.get("scratch", {}).items() if len(str(v)) < 1000},
         "constraints": ["Block generate if approval_required=True"],
         "last_route": state.get("route"),
+        "creative_domain": state.get("creative_domain", UNKNOWN_DOMAIN),
+        "job_type": state.get("job_type"),
+        "domain_brief": state.get("domain_brief", {}),
+        "domain_missing_fields": state.get("domain_missing_fields", []),
         "research_done": state.get("research_done", False),
         "research_attempts": state.get("research_attempts", 0)
     }
@@ -243,31 +256,124 @@ def gather_context_node(state: State) -> State:
     return state
 
 async def control_decision_node(state: State) -> State:
+    """Central Brain: Decides next step and updates state mode."""
     user_input = state["user_input"]
-    if is_approval(user_input):
-        state.update({"execution_mode": "EXECUTE", "intent_confirmed": True, "route": "build_prompt", "approval_required": False})
+    
+    # --- 0. AWAITING USER HARD BLOCK ---
+    if state.get("awaiting_user"):
+        logger.info("Controller: Awaiting user response. Blocking autonomous execution.")
+        state["route"] = "store_answer"
+        state["execution_mode"] = "COLLECTING" 
         return state
-    if state.get("intent_confirmed", False):
+
+    # --- 1. APPROVAL SIGNAL OVERRIDE (Pre-LLM) ---
+    if is_approval(user_input):
+        logger.info("Controller: Approval signal detected, latching intent to EXECUTE")
+        state["execution_mode"] = "EXECUTE"
+        state["intent_confirmed"] = True
+        state["route"] = "build_prompt"
+        state["approval_required"] = False
+        state["skip_nodes"] = ["research_gate", "inspiration_gate"]
+        return state
+    
+    # --- 2. PIPELINE LATCH (Hardening) ---
+    if state.get("intent_confirmed", False) or state.get("execution_mode") == "EXECUTE":
+         logger.info("Pipeline Latch: Forcing build_prompt")
          state.update({"route": "build_prompt", "execution_mode": "EXECUTE", "approval_required": False})
          return state
+
+    # --- 3. DOMAIN DETECTION (Code-First) ---
+    current_domain = state.get("creative_domain", UNKNOWN_DOMAIN)
+    domain_locked = state.get("intent_confirmed") or state.get("execution_mode") == "EXECUTE"
     
+    if not domain_locked and current_domain == UNKNOWN_DOMAIN:
+        d_cand, d_conf = detect_domain(user_input)
+        if d_conf > 0.4: 
+            state["creative_domain"] = d_cand
+            state["domain_confidence"] = d_conf
+            current_domain = d_cand
+            logger.info(f"Heuristic Domain Detected: {d_cand} ({d_conf})")
+            
+    if not state.get("job_type"):
+        j_cand, j_conf = detect_job_type(user_input)
+        if j_cand:
+            state["job_type"] = j_cand
+            logger.info(f"Job Type Detected: {j_cand}")
+
+    # --- 4. BRIEF EXTRACTION & DEFAULTS ---
+    current_brief = state.get("domain_brief", {})
+    if current_domain != UNKNOWN_DOMAIN:
+         defaults = DOMAIN_DEFAULTS.get(current_domain, {})
+         for k, v in defaults.items():
+             if k not in current_brief:
+                 current_brief[k] = v
+                 
+         patch = extract_brief_patch(user_input, current_domain)
+         if patch:
+             current_brief.update(patch)
+             
+         state["domain_brief"] = current_brief
+
+    # --- 5. MINIMUM SPEC CHECK ---
+    missing_fields = []
+    if current_domain != UNKNOWN_DOMAIN:
+        required = DOMAIN_MIN_SPEC.get(current_domain, [])
+        missing_fields = [f for f in required if f not in current_brief or not current_brief[f]]
+        
+    state["domain_missing_fields"] = missing_fields
+    
+    # --- 6. LLM CONTROLLER ---
     packet = build_decision_packet(state, user_input)
     emit("respond", "Deciding next step...")
     decision = await _controller.run(packet)
-    state.update({
-        "route": decision.get("next_node"),
-        "execution_mode": decision.get("execution_mode"),
-        "approval_required": decision.get("approval_required"),
-        "awaiting_user": bool(decision.get("questions")),
-        "skip_nodes": decision.get("skip_nodes", []),
-        "last_controller_decision": decision
-    })
     
-    if state["approval_required"] and state["route"] in ["build_prompt", "generate", "run_tools"]:
-         state["route"] = "store_answer"
+    # --- 7. UPDATE STATE FROM DECISION ---
+    if decision.get("domain_brief_patch"):
+        valid_patch, errors = validate_and_patch_domain_brief(state.get("domain_brief", {}), decision["domain_brief_patch"], state.get("creative_domain", UNKNOWN_DOMAIN))
+        state["domain_brief"] = valid_patch
+        if errors: logger.warning(f"Brief Validation Errors: {errors}")
+
+    if not domain_locked:
+        if decision.get("creative_domain") and decision["creative_domain"] in DOMAINS:
+             state["creative_domain"] = decision["creative_domain"]
+        if decision.get("job_type"):
+             state["job_type"] = decision["job_type"]
+    else:
+        # Audit Log: Attempted Change while Locked
+        proposed_domain = decision.get("creative_domain")
+        if proposed_domain and proposed_domain != current_domain and proposed_domain in DOMAINS:
+             logger.warning(f"AUDIT: Domain Lock Blocked Change. Locked={current_domain}, Attempted={proposed_domain}")
+
+    state["route"] = decision.get("next_node")
+    state["execution_mode"] = decision.get("execution_mode")
+    state["approval_required"] = decision.get("approval_required")
+    state["awaiting_user"] = bool(decision.get("questions"))
+    state["skip_nodes"] = decision.get("skip_nodes", [])
+    state["missing_fields"] = decision.get("missing_fields", [])
+    state["last_controller_decision"] = decision
     
     if decision.get("questions"):
         state["messages"].append(AIMessage(content="\n".join(decision["questions"])))
+        
+    # FORCE BLOCK if specs missing (Pre-execution check)
+    if state.get("creative_domain", UNKNOWN_DOMAIN) != UNKNOWN_DOMAIN:
+        req = DOMAIN_MIN_SPEC.get(state["creative_domain"], [])
+        still_missing = [f for f in req if f not in state.get("domain_brief", {}) or not state["domain_brief"][f]]
+        if still_missing:
+             if state["execution_mode"] == "EXECUTE":
+                 logger.warning(f"Spec Guard: Blocking EXECUTE due to missing fields: {still_missing}")
+                 state["execution_mode"] = "COLLECTING"
+                 state["route"] = "store_answer"
+                 state["approval_required"] = False
+                 state["domain_missing_fields"] = still_missing
+                 if not state.get("awaiting_user"):
+                     msg = f"I need a bit more info for the {state['creative_domain']} brief. Missing: {', '.join(still_missing)}"
+                     state["messages"].append(AIMessage(content=msg))
+                     state["awaiting_user"] = True
+
+    if state.get("approval_required") and state["route"] in ["build_prompt", "generate", "run_tools"]:
+         state["route"] = "store_answer"
+    
     return state
 
 async def research_gate_node(state: State) -> State:
@@ -339,13 +445,55 @@ async def generate_node(state: State) -> State:
 async def run_tools_node(state: State) -> State:
     last = state["messages"][-1]
     if not last.tool_calls: return state
+    
+    # Layer 2: Execution Gate
+    from app.specs import UNKNOWN_DOMAIN
+    from app.tool_policy import SAFE_TOOLS, get_domain_allowed_tools
+    
+    domain = state.get("creative_domain", UNKNOWN_DOMAIN)
+    mode = state.get("execution_mode", "COLLECTING")
+    
+    allowed = set(SAFE_TOOLS)
+    allowed.update(get_domain_allowed_tools(domain))
+    
     results = []
     for tc in last.tool_calls:
         name, args, call_id = tc["name"], tc["args"], tc["id"]
+        
+        # Policy Check
+        if name not in allowed:
+            reason = f"Restricted in domain '{domain}'"
+            logger.warning(f"Layer 2 Audit: name={name}, domain={domain}, mode={mode}, reason={reason}")
+            results.append(ToolMessage(tool_call_id=call_id, content=f"Error: {reason}", name=name))
+            continue
+            
+        # Mode Check (only SAFE tools allowed if not EXECUTE)
+        if mode != "EXECUTE" and name not in SAFE_TOOLS:
+             reason = f"Requires EXECUTE mode (Current: {mode})"
+             logger.warning(f"Layer 2 Audit: name={name}, domain={domain}, mode={mode}, reason={reason}")
+             results.append(ToolMessage(tool_call_id=call_id, content=f"Error: {reason}", name=name))
+             continue
+
         tool = next((t for t in _tools if t.name == name), None)
         if tool:
-            res = await tool.ainvoke(args)
-            results.append(ToolMessage(tool_call_id=call_id, content=str(res), name=name))
+            # Schema Check (Hardening)
+            if hasattr(tool, "args_schema") and tool.args_schema:
+                known_keys = tool.args_schema.schema().get("properties", {}).keys()
+                unknown = [k for k in args.keys() if k not in known_keys]
+                if unknown:
+                    reason = f"Security Block: Unknown arguments {unknown}"
+                    logger.warning(f"Layer 2 Audit: name={name}, domain={domain}, mode={mode}, reason={reason}")
+                    results.append(ToolMessage(tool_call_id=call_id, content=f"Error: {reason}", name=name))
+                    continue
+
+            try:
+                res = await tool.ainvoke(args)
+                results.append(ToolMessage(tool_call_id=call_id, content=str(res), name=name))
+            except Exception as e:
+                results.append(ToolMessage(tool_call_id=call_id, content=f"Error executing tool: {e}", name=name))
+        else:
+            results.append(ToolMessage(tool_call_id=call_id, content="Error: Tool not found.", name=name))
+            
     return {"messages": results}
 
 def store_answer_node(state: State) -> State:
@@ -360,11 +508,23 @@ def persist_node(state: State) -> State:
     return state
 
 async def rate_memory_node(state: State) -> State:
-    if not _organic_memory or state.get("execution_mode") != "EXECUTE": return state
-    res = await _memory_rater.run(state["user_input"], "")
+    # Safe Preference Memory (Hardened)
+    if not _organic_memory or state.get("execution_mode") != "EXECUTE": 
+        return state
+
+    last = state["messages"][-1]
+    if "Error:" in last.content and "restricted" in last.content:
+        return state
+        
+    from app.specs import UNKNOWN_DOMAIN
+    domain = state.get("creative_domain", UNKNOWN_DOMAIN)
+
+    res = await _memory_rater.run(state["user_input"], "", domain=domain)
     for m in res.get("new", []):
         if m.get("importance", 0) >= 3:
             _organic_memory.add_memory(content=m["content"], source="user")
+            logger.info(f"Saved preference for {domain}: {m['content']}")
+            
     return state
 
 async def maybe_summarize_node(state: State) -> State:

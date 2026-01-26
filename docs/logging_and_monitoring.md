@@ -51,11 +51,13 @@ This document details the observability stack of the Social Media Agent. We main
 
 ## 4. Gateway Logs (`data/llm_gateway.log`)
 
-**Use for**: Prompt Engineering, auditing costs, and debugging LLM hallucinations.
+**Use for**: Prompt Engineering, auditing costs, and debugging LLM tool-binding decisions.
 **Warning**: This file contains the *exact* structured data of LLM calls.
 
-*   **Content**: Timestamp, `call_id`, `prompt_hash`, response preview, and `meta` (memory IDs used, guardrail status).
-*   **Privacy**: Adheres to system-wide privacy settings.
+*   **Standard Audit**: Contains timestamp, `call_id`, `prompt_hash`, and response.
+*   **LLM_GATEWAY_TRACE**: A specialized structured log line emitted for every call:
+    *   **Fields**: `mode`, `domain`, `tools_requested`, `tools_bound`, `missing_fields`.
+    *   **Purpose**: Instantly answer "Why was this tool blocked?" or "Why did the LLM not generate a social post?".
 
 ---
 

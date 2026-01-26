@@ -166,18 +166,34 @@ class PatternExtractor(BaseProcessor):
         return self._parse_json(response_msg.content)
 
 class MemoryRater(BaseProcessor):
-    ALLOWED_KEYS = {
-        "brand_name", "audience", "logo_type", "color_direction", 
-        "typography_preference", "platform_default", "reference_preference"
+    # General keys for all domains
+    COMMON_KEYS = {
+        "audience", "platform_default", "tone_preference", "budget_tier"
+    }
+    
+    # Domain-specific keys
+    DOMAIN_ALLOWED_KEYS = {
+        "BRANDING": {"brand_colors", "logo_style", "typography_preference", "brand_values", "visual_aesthetic"},
+        "DESIGN": {"preferred_aspect_ratio", "design_style", "color_usage", "layout_preference"},
+        "SOCIAL_CONTENT": {"caption_length", "emoji_usage", "hashtag_strategy", "posting_time"},
+        "ECOMMERCE": {"pricing_display", "feature_emphasis", "cta_style"},
+        "ADVERTISING": {"hook_style", "offer_format", "compliance_rules"},
+        "COPYWRITING": {"voice_tone", "sentence_length", "formatting_preference"}
     }
     
     BLOCKED_PATTERNS = [
         "option", "selected", "confirm", "next steps", "deliverables", 
-        "timeline", "plan", "go with", "proceed"
+        "timeline", "plan", "go with", "proceed", "yes", "no", "thanks"
     ]
 
-    async def run(self, conversation_text: str, rag_context: str = "") -> List[Dict[str, Any]]:
+    async def run(self, conversation_text: str, rag_context: str = "", domain: str = "UNKNOWN") -> List[Dict[str, Any]]:
         rag_context = rag_context or "No project context available."
+        
+        # Resolve Allowed Keys for this Domain
+        # Base keys + Domain keys
+        allowed = set(self.COMMON_KEYS)
+        if domain in self.DOMAIN_ALLOWED_KEYS:
+            allowed.update(self.DOMAIN_ALLOWED_KEYS[domain])
         
         try:
             response_msg, meta = await run_llm(
@@ -185,7 +201,8 @@ class MemoryRater(BaseProcessor):
                 variables={
                     "user_input": conversation_text,
                     "rag_context": rag_context,
-                    "allowed_keys": list(self.ALLOWED_KEYS)
+                    "allowed_keys": list(allowed),
+                    "domain": domain
                 },
                 llms=self.llms
             )
@@ -198,21 +215,16 @@ class MemoryRater(BaseProcessor):
             conflicting_memories = []
             
             for cand in candidates:
-                # normalize structure
                 cand.setdefault("source", "user") 
                 
-                if self._validate_candidate(cand, conversation_text):
+                if self._validate_candidate(cand, conversation_text, allowed):
                     mem_obj = {
                         "content": cand.get("content", f"{cand.get('key')}: {cand.get('value')}"),
-                        "type": cand.get("type", "fact"), 
+                        "type": cand.get("type", "preference"), 
                         "importance": cand.get("importance", 3),
-                        "source": cand.get("source", "user")
+                        "source": cand.get("source", "user"),
+                        "domain_scope": domain # Tag with domain
                     }
-                    
-                    # FUTURE: Here we would check against existing memories for conflicts
-                    # For now, we assume all are new unless explicitly marked "archive" in prompt (which we removed from plan)
-                    # Python-side conflict detection can happen in the graph node before saving.
-                    
                     validated_memories.append(mem_obj)
                     
             return {
@@ -222,23 +234,19 @@ class MemoryRater(BaseProcessor):
             
         except Exception as e:
             logger.warning(f"Memory extraction failed: {e}")
-            return []
+            return {"new": [], "conflicts": []}
 
-    def _validate_candidate(self, cand: Dict, user_text: str) -> bool:
+    def _validate_candidate(self, cand: Dict, user_text: str, allowed_keys: set) -> bool:
         """Hard Gate logic."""
         source = cand.get("source", "user")
         
         # === RAG SOURCE VALIDATOR ===
         if source == "rag":
-            # For RAG, we trust the source context but ensure it's not empty
             if not cand.get("content"): return False
             return True
 
         # === USER SOURCE VALIDATOR ===
         key = cand.get("key")
-        # If content format is used (key: value), extract key? 
-        # Or if new prompt provides content directly.
-        # Fallback: if 'key' missing but 'content' present, try to parse or rely on content
         if not key and ":" in cand.get("content", ""):
              key = cand["content"].split(":")[0].strip()
         
@@ -246,10 +254,11 @@ class MemoryRater(BaseProcessor):
         if not value and ":" in cand.get("content", ""):
              value = cand["content"].split(":")[1].strip().lower()
 
-        quote = cand.get("source_quote", "").strip() # Removed from prompt but might be in 'justification' or implicit
+        quote = cand.get("source_quote", "").strip()
         
         # 1. Key Check
-        if key not in self.ALLOWED_KEYS:
+        if key not in allowed_keys:
+            return False
             # Only warn if it looks like a preference key attempt
             # logger.warning(f"Memory Gate: Rejected invalid key '{key}'")
             return False
@@ -448,7 +457,7 @@ class ControlDecision(BaseProcessor):
                 
                 # SCHEMA VALIDATION (Strict: Reject Extras if they look malicious, otherwise just filter)
                 REQUIRED_KEYS = {"next_node", "execution_mode", "approval_required", "awaiting_user"}
-                ALLOWED_KEYS = REQUIRED_KEYS | {"questions", "missing_fields", "confidence", "reason", "scratch", "skip_nodes", "intent_confirmed", "intent_id"}
+                ALLOWED_KEYS = REQUIRED_KEYS | {"questions", "missing_fields", "confidence", "reason", "scratch", "skip_nodes", "intent_confirmed", "intent_id", "creative_domain", "job_type", "domain_brief_patch"}
                 
                 missing = [k for k in REQUIRED_KEYS if k not in data]
                 if missing:

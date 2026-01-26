@@ -194,8 +194,10 @@ class PromptRegistry:
             call_id="agent.system",
             blocks=[
                 "default/main.role.md",
+                "domains/{creative_domain_lower}/role.md",
                 "shared/memory_user.md",
                 "default/main.environment.md",
+                "domains/{creative_domain_lower}/brief_schema.md",
                 "default/main.communication.md",
                 "default/main.solving.md",
                 "default/tools.md",

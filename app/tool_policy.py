@@ -49,6 +49,29 @@ TOOL_POLICY: Dict[str, List[str]] = {
     ]
 }
 
+# --- DOMAIN TOOL POLICY (Defense in Depth) ---
+DOMAIN_TOOLS_MAP: Dict[str, List[str]] = {
+    "BRANDING": ["generate_media_asset", "search_web", "analyze_image"],
+    "DESIGN": ["generate_media_asset", "update_image_brief", "analyze_image"],
+    "ILLUSTRATION": ["generate_media_asset", "analyze_image"],
+    "ECOMMERCE": ["generate_social_content", "generate_media_asset", "schedule_post", "search_web"],
+    "SOCIAL_CONTENT": ["generate_social_content", "schedule_post", "search_web", "generate_media_asset"],
+    "ADVERTISING": ["generate_media_asset", "generate_social_content", "search_web"],
+    "VIDEO": ["search_web"], # No video gen tools yet
+    "PHOTO": ["generate_media_asset", "analyze_image"],
+    "WEB": ["generate_media_asset", "search_web"],
+    "PRINT": ["generate_media_asset", "search_web"],
+    "PRESENTATION": ["generate_media_asset", "search_web"],
+    "COPYWRITING": ["search_web"],
+    "STRATEGY": ["search_web", "calc"],
+    "ANALYTICS": ["calc", "search_web"],
+    "OPS_SCHEDULING": ["schedule_post", "calc"],
+    "UNKNOWN": [] # No tools for unknown
+}
+
+def get_domain_allowed_tools(domain: str) -> List[str]:
+    return DOMAIN_TOOLS_MAP.get(domain, [])
+
 # Keyword → tool/intent aliases (normalize variations)
 ALIASES: Dict[str, str] = {
     # Image format aliases → image_convert

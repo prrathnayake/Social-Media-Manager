@@ -30,7 +30,6 @@ def _log_call(call_id: str, prompt: str, response: str, meta: Dict[str, Any]):
     from app.security import audit_log
     
     # 1. Truncate payloads for performance and security
-    # Even in debug, we don't need 100KB logs.
     MAX_LOG_SIZE = 8192 # 8KB cap
     
     def _truncate(text: str) -> str:
@@ -40,14 +39,12 @@ def _log_call(call_id: str, prompt: str, response: str, meta: Dict[str, Any]):
         return text
 
     # 2. Scrub metadata
-    # The audit_log utility handles common credential keys
     safe_meta = audit_log._scrub(meta)
     
     # 3. Handle Payloads (Opt-in)
     prompt_payload = _truncate(prompt) if settings.log_llm_payloads else "[PAYLOAD_LOGGING_DISABLED]"
     response_payload = _truncate(response) if settings.log_llm_payloads else "[PAYLOAD_LOGGING_DISABLED]"
     
-    # Redact variables in meta if present
     if "variables_used" in safe_meta and isinstance(safe_meta["variables_used"], dict):
          safe_meta["variables_used"] = audit_log._scrub(safe_meta["variables_used"])
 
@@ -76,18 +73,13 @@ async def run_llm(
 ) -> Tuple[BaseMessage, Dict[str, Any]]:
     """
     Single Entry Point for all LLM calls.
-    1. Resolves Memory deterministically
-    2. Compiles Prompt strictly
-    3. Executes Model (Real or Mock)
-    4. Guardrails (No-Clarify)
-    5. Returns text + metadata
     """
     if state is None:
         state = {}
         
     logger.info(f"run_llm called for {call_id}")
     
-    # --- USAGE GUARD START ---
+    # --- USAGE GUARD ---
     unit_map = {
         "agent.system": UnitType.CHAT_TURN,
         "hooks.generate": UnitType.COMPONENT_GEN,
@@ -111,7 +103,6 @@ async def run_llm(
     except QuotaExceededError as e:
         logger.warning(f"Usage blocked: {e}")
         return f"🚫 Limit Reached: {e}", {"blocked": True}
-    # --- USAGE GUARD END ---
     
     # 0. Get Spec from Registry
     spec = builder.registry.get(call_id)
@@ -128,7 +119,6 @@ async def run_llm(
     prompt_text = build_result["final_prompt"]
     meta = build_result.get("meta", {})
     
-    # Inject memory IDs into meta
     meta["memory_ids_used"] = memory_vars.get("_meta_memory_ids", [])
     meta["call_id"] = call_id
     
@@ -139,96 +129,75 @@ async def run_llm(
     else:
         if llms is None:
             llms = get_llms()
-        # Create packet for select_model if not provided
         if not packet:
             packet = {"user_message": query}
         llm = select_model(call_id, packet, llms)
         
-        # Gateway-Level Tool Filtering (Safe Bind)
+        # --- GATEWAY TOOL FILTER (Layer 1) ---
         executable = llm.llm
-        if tools:
-            # 1. Resolve Intent from State
-            scope = state.get("scope_data", {})
-            # Priority: confirmed_intent -> detected_intent -> scope_data.intent
-            current_intent = (
-                state.get("confirmed_intent") or 
-                state.get("detected_intent") or 
-                scope.get("intent") or 
-                "CHAT_ONLY"
-            )
+        final_tools = []
+        
+        from app.specs import UNKNOWN_DOMAIN
+        from app.tool_policy import SAFE_TOOLS, get_domain_allowed_tools, ToolPolicy
+        
+        creative_domain = state.get("creative_domain", UNKNOWN_DOMAIN)
+        execution_mode = state.get("execution_mode", "COLLECTING")
+        missing_fields = state.get("domain_missing_fields", [])
+        
+        # A. BLOCKLIST PREFIXES
+        BLOCK_PREFIXES = ["controller.", "scope.", "intent.", "memory.", "policy.", "guard.", "control_decision"]
+        is_util = any(call_id.startswith(p) for p in BLOCK_PREFIXES)
+        
+        # B/C/D Logic
+        if tools and not is_util:
+            if execution_mode != "EXECUTE" or creative_domain == UNKNOWN_DOMAIN or missing_fields:
+                allowed_set = set(SAFE_TOOLS)
+            else:
+                allowed_set = set(SAFE_TOOLS)
+                allowed_set.update(get_domain_allowed_tools(creative_domain))
             
-            # 2. Get Safe/Allowed Tools
-            from app.tool_policy import SAFE_TOOLS, get_allowed_tools, ToolPolicy
-            from app.processors import ALLOWED_INTENTS
-            
-            allowed_names = get_allowed_tools(current_intent)
-            # Add safe tools to all intents
-            allowed_set = set(allowed_names) | set(SAFE_TOOLS)
-            
-            # 3. Filter Tools Based on Intent & Tier
             user_tier = state.get("user_tier", "pro")
-            final_tools = []
-            filtered_out = []
-            
             for t in tools:
-                # Robust name extraction for functions, objects, or mocks
-                name = getattr(t, "name", None)
-                if not name:
-                    name = getattr(t, "__name__", str(t))
-                
-                # Check Policy + Tier
-                is_policy_allowed = name in allowed_set
-                is_tier_allowed = ToolPolicy.allow(name, user_tier)
-                
-                if is_policy_allowed and is_tier_allowed:
+                name = getattr(t, "name", None) or getattr(t, "__name__", str(t))
+                if name in allowed_set and ToolPolicy.allow(name, user_tier):
                     final_tools.append(t)
-                else:
-                    filtered_out.append(name)
-            
-            if filtered_out:
-                logger.warning(f"Gateway Filter: Blocked tools for intent {current_intent}: {filtered_out}")
             
             if final_tools:
                 executable = executable.bind_tools(final_tools)
-            else:
-                # If no tools allowed for intent, only bind SAFE_TOOLS if they were present
-                logger.info(f"Gateway Filter: No specific tools allowed for {current_intent}. Using safe subset.")
-        
+
+        # Structured Log Line
+        log_data = {
+            "call_id": call_id,
+            "mode": execution_mode,
+            "intent_confirmed": state.get("intent_confirmed", False),
+            "domain": creative_domain,
+            "job_type": state.get("job_type", "UNKNOWN"),
+            "missing_fields": {"count": len(missing_fields), "list": missing_fields},
+            "tools_requested": [getattr(t, "name", str(t)) for t in (tools or [])],
+            "tools_bound": [getattr(t, "name", str(t)) for t in final_tools]
+        }
+        logger.info(f"LLM_GATEWAY_TRACE: {json.dumps(log_data)}")
+
         # Invoke real model
         input_msgs = messages if messages else [SystemMessage(content=prompt_text)]
-        
-        print(f"DEBUG: run_llm CallID={call_id} llm.llm ID: {id(llm.llm)}")
-        
-        # Use ainvoke for async
         response_msg = await executable.ainvoke(input_msgs)
     
     # 4. Guardrails (No-Clarify)
-    # Only enforce on content generation calls, not utility or classification logic
     NO_CLARIFY_TARGETS = ["agent.system", "hooks.generate"]
-    
     if call_id in NO_CLARIFY_TARGETS and response_msg.content:
-        # Check if we successfully injected resolved choices
         resolved = final_vars.get("resolved_choices", "")
         has_preferences = "Using saved preference" in resolved or "Using saved standard setup" in resolved
-        
         if has_preferences:
-            # Stricter check: Only block if it asks a question AND mentions "preferences" or "clarify"
-            # This prevents blocking valid rhetoric or simple questions.
             content_lower = response_msg.content.lower()
             is_questioning = "?" in response_msg.content
             is_stalling = "clarify" in content_lower or "preference" in content_lower or "choice" in content_lower
-            
             if is_questioning and is_stalling:
                  logger.warning("Clarification detected despite resolved choices. Regenerating...")
                  response_msg = AIMessage(content="[REGENERATED] I've used your standard preferences to prepare this content.")
                  meta["guardrail_triggered"] = True
     
-    # --- USAGE RECORD ---
     guard.record_usage(unit)
-    
-    # --- AUDIT LOG ---
     _log_call(call_id, prompt_text, response_msg.content, meta)
-
     return response_msg, meta
 
 def _mock_model_execution(prompt: str, call_id: str, variables: Dict[str, Any]) -> str:
