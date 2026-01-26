@@ -277,12 +277,57 @@ def build_graph(
                 scratch.update(BRAND_DEFAULTS)
                 state["scratch"] = scratch
                 return state
-        
-        # --- INTENT CLARIFIER (Low-Cost LLM Call for Ambiguous Inputs) ---
-        from app.processors import IntentClarifier, needs_intent_clarification
-        current_confidence = state.get("confidence", 0.5)
-        
-        if needs_intent_clarification(user_input, current_confidence):
+
+        # --- DETERMINISTIC GENERATION ROUTING (Force Execute with Spec Check) ---
+        # If intent confirmed and user says "Generate", check specs and go.
+        if state.get("intent_confirmed") and is_confirmation(user_input):
+            # Check for specs
+            has_specs = False
+            # Check Image Brief
+            brief = state.get("image_brief", {})
+            if brief.get("subject"): has_specs = True
+            
+            # Check Scratch
+            scratch = state.get("scratch", {})
+            if scratch.get("subject") or scratch.get("topic"): has_specs = True
+            
+            if has_specs:
+                 logger.info("Controller: Deterministic Generation Command + Specs Present -> Force EXECUTE")
+                 state["execution_mode"] = "EXECUTE"
+                 state["route"] = "build_prompt"
+                 # Ensure no approval block
+                 state["approval_required"] = False 
+                 return state
+            else:
+                 logger.info("Controller: Generation Command but Missing Specs -> Letting Controller ask.")
+
+        # --- SHORT TOKEN BYPASS (Context-Aware) ---
+        # If we asked a question (awaiting_user=True) and get a short answer, 
+        # assume it's an option selection and skip Clarifier/LLM overhead if clear.
+        if state.get("awaiting_user") and len(user_input) < 5:
+             # Check if it looks like an option (A, B, 1, 2)
+             import re
+             if re.match(r"^[a-zA-Z0-9]$", user_input.strip()):
+                 logger.info(f"Controller: Short Token '{user_input}' detected while awaiting user. Bypassing Clarifier.")
+                 # Update scratch with selection
+                 scratch = state.get("scratch", {})
+                 scratch["selected_option"] = user_input.strip().upper()
+                 state["scratch"] = scratch
+                 
+                 # Continue to LLM to process the selection (so it understands what "A" means)
+                 # We DO NOT route to store_answer, we let the Controller LLM integrate this into state.
+                 # But we skip IntentClarifier because "A" is ambiguous without context.
+                 # Proceed to next block (skip clarifier logic)
+                 pass
+             else:
+                 # Run clarifier if short but not single char (e.g. "Yes" might need clarification if ambiguous)
+                 pass
+        else:
+             # Normal Intent Clarifier Logic
+             from app.processors import IntentClarifier, needs_intent_clarification
+             current_confidence = state.get("confidence", 0.5)
+            
+             if needs_intent_clarification(user_input, current_confidence):
             logger.info("Controller: Ambiguous input detected, running intent clarifier")
             clarifier = IntentClarifier(llms)
             
@@ -453,9 +498,9 @@ def build_graph(
     # Short response detection (confirmation keywords)
     CONFIRMATION_TOKENS = {
         "yes", "yep", "yeah", "sure", "ok", "okay", "go", "do it",
-        "instagram", "tiktok", "linkedin", "twitter", "facebook", "youtube",
-        "post", "ad", "story", "reel", "profile", "banner", "thumbnail",
-        "use my prompt", "use it", "generate", "create it", "confirm",
+        "instagram", "tiktok", "linkedin", "twitter", "facebook", "youtube", "visuals",
+        "post", "ad", "story", "reel", "profile", "banner", "thumbnail", "render",
+        "use my prompt", "use it", "generate", "create it", "confirm", "make it",
         "go ahead", "generate now", "proceed", "execute"
     }
     
