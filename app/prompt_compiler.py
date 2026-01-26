@@ -205,10 +205,22 @@ class PromptRegistry:
             ],
             # required_vars list is optional for validation, but good practice
             required_vars=[
-               "summary", "retrieved_docs", "retrieved_memories", "pinned_memories",
+               "summary", "retrieved_docs", "organic_memories", "pinned_memories",
                "image_brief", "verified_notes", "design_patterns", "prompt_state_lower",
-               "recent_messages", "user_input", "active_project"
+               "recent_messages", "user_input"
             ],
+            defaults={
+                "summary": "",
+                "retrieved_docs": "",
+                "organic_memories": "",
+                "pinned_memories": "",
+                "image_brief": "{}",
+                "verified_notes": "",
+                "design_patterns": "{}",
+                "recent_messages": "",
+                "prompt_state_lower": "gathering",
+                "creative_domain_lower": "unknown"
+            },
             model_role="main"
         ))
 
@@ -260,6 +272,8 @@ class PromptBuilder:
         # 1. Validate required variables
         missing = [v for v in spec.required_vars if v not in final_vars]
         if missing:
+            print(f"ERROR: PromptBuilder.build({call_id}) MISSING: {missing}")
+            print(f"ERROR: final_vars keys: {list(final_vars.keys())}")
             raise ValueError(f"Missing required variables for {call_id}: {missing}")
 
         # 2. Load and Assemble Blocks

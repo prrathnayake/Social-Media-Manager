@@ -3,7 +3,7 @@ Verification tests for router hardening rules in control_decision_node.
 """
 import unittest
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, AsyncMock
 from app.graph import State
 
 class TestRouterHardening(unittest.IsolatedAsyncioTestCase):
@@ -35,18 +35,18 @@ class TestRouterHardening(unittest.IsolatedAsyncioTestCase):
         from app.graph import _controller
         
         # Ensure _controller is patched/set
-        mock_controller.run.return_value = {
+        mock_controller.run = AsyncMock(return_value={
             "next_node": "build_prompt", 
             "execution_mode": "EXECUTE",
             "approval_required": True,
             "awaiting_user": True,
             "_meta": {"validation": "pass"}
-        }
+        })
         
         # We need to manually inject the mock into the module since we are patching it
         with patch("app.graph._controller", mock_controller):
             state = {
-                "user_input": "I want to generate now",
+                "user_input": "I would like you to proceed with generating the assets now please.",
                 "messages": [],
                 "approval_required": True,
                 "intent_confirmed": False

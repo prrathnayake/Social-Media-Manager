@@ -73,25 +73,25 @@ class TestGraphIntegration:
     async def test_simple_turn_execution(self):
         """Test a simple user query -> answer flow without tools."""
         
-        with patch('app.processors.ControlDecision') as MockController, \
-             patch('app.processors.IntentClarifier') as MockClarifier:
+        # Patch the namespace where build_graph will lookup these classes
+        with patch('app.graph.ControlDecision') as MockController, \
+             patch('app.graph.IntentClarifier') as MockClarifier:
             
             # Setup Controller Mock to route to execution
             mock_controller_instance = MockController.return_value
-            mock_controller_instance.run = AsyncMock()
-            mock_controller_instance.run.return_value = {
+            mock_controller_instance.run = AsyncMock(return_value={
                 "next_node": "build_prompt", 
                 "execution_mode": "EXECUTE",
-                "approval_required": False
-            }
+                "approval_required": False,
+                "awaiting_user": False
+            })
             
             # Setup IntentClarifier Mock
-            mock_clarifier = MockClarifier.return_value
-            mock_clarifier.run = AsyncMock()
-            mock_clarifier.run.return_value = {
+            mock_clarifier_instance = MockClarifier.return_value
+            mock_clarifier_instance.run = AsyncMock(return_value={
                 "needs_clarification": False,
                 "user_act": "NEW_TASK"
-            }
+            })
             
             # 1. Mock Utility (T0) - used by IntentClarifier/Routing
             async def utility_response(*args, **kwargs):
@@ -129,6 +129,7 @@ class TestGraphIntegration:
                 "recent": [],
                 "image_brief": {},
                 "prompt_state": "GATHERING",
+                "execution_mode": "EXECUTE",
                 "answer": ""
             }
             
@@ -148,15 +149,15 @@ class TestGraphIntegration:
     async def test_tool_loop_execution(self):
         """Test a flow where the LLM calls a tool (calc) and then answers."""
         
-        with patch('app.processors.ControlDecision') as MockController:
+        with patch('app.graph.ControlDecision') as MockController:
             # Setup Controller Mock to route to execution
             mock_controller_instance = MockController.return_value
-            mock_controller_instance.run = AsyncMock()
-            mock_controller_instance.run.return_value = {
+            mock_controller_instance.run = AsyncMock(return_value={
                 "next_node": "build_prompt", 
                 "execution_mode": "EXECUTE",
-                "approval_required": False
-            }
+                "approval_required": False,
+                "awaiting_user": False
+            })
             
             # Mock LLM behavior for loop
             tool_call_msg = AIMessage(
@@ -195,6 +196,7 @@ class TestGraphIntegration:
             state = {
                 "conversation_id": "test_convo_2",
                 "user_input": "Calculate 2+2",
+                "execution_mode": "EXECUTE",
                 "messages": []
             }
             

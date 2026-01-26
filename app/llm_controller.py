@@ -114,7 +114,22 @@ async def run_llm(
     final_vars = memory_vars.copy()
     final_vars.update(variables)
     
+    # Auto-extract missing required variables from state if provided
+    if state:
+        for var in spec.required_vars:
+            if var not in final_vars and var in state:
+                final_vars[var] = state[var]
+        
+        # Add common convenience mappings
+        if "creative_domain_lower" not in final_vars and "creative_domain" in state:
+            final_vars["creative_domain_lower"] = state["creative_domain"].lower()
+        if "prompt_state_lower" not in final_vars and "prompt_state" in state:
+            final_vars["prompt_state_lower"] = state["prompt_state"].lower()
+        if "recent_messages" not in final_vars and "messages" in state:
+             final_vars["recent_messages"] = "\n".join([f"{m.type}: {m.content}" for m in state["messages"][-5:]])
+    
     # 2. Compile Prompt
+    print(f"DEBUG: run_llm call_id={call_id} final_vars={list(final_vars.keys())}")
     build_result = builder.build(call_id, final_vars)
     prompt_text = build_result["final_prompt"]
     meta = build_result.get("meta", {})

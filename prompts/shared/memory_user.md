@@ -4,4 +4,4 @@
 {{pinned_memories}}
 
 ### 🧠 Organic Memories (Semantic Knowledge)
-{{retrieved_memories}}
+{{organic_memories}}

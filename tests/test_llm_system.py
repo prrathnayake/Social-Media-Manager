@@ -13,7 +13,8 @@ def mock_registry():
         required_vars=["topic", "audience", "goal"],
         memory_policy="strict",
         memory_domains=["style"], # Only style tags, not NanoBanana
-        model_role="main"
+        model_role="main",
+        defaults={"organic_memories": "", "pinned_memories": ""}
     )
     builder.registry.register(spec)
     return builder.registry

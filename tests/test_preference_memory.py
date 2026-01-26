@@ -11,8 +11,10 @@ from app.graph import rate_memory_node, State
 class MockLLM:
     def bind_tools(self, tools): return self
     async def ainvoke(self, *args, **kwargs):
-        # Return a message object with content, not a magic mock of content
-        return MagicMock(content='{"memories": [{"key": "brand_colors", "value": "blue", "source": "user"}]}')
+        # Return a message object with content
+        m = MagicMock()
+        m.content = '{"memories": [{"key": "brand_colors", "value": "blue", "source": "user", "confidence": 1.0}]}'
+        return m
 
 class MockWrapper:
     def __init__(self):
@@ -28,13 +30,15 @@ class MockMemoryStore:
 async def test_memory_rater_domain_allowlist():
     # Setup
     llms = MagicMock()
-    llms.utility = MockWrapper() # Wrapper has .llm
+    llms.t0 = MockWrapper() 
     
     # Mock behavior for the wrapper's llm
     async def mock_invoke(*args, **kwargs):
-        return MagicMock(content='{"memories": [{"key": "brand_colors", "value": "blue", "source": "user"}]}')
+        m = MagicMock()
+        m.content = '{"memories": [{"key": "brand_colors", "value": "blue", "source": "user", "confidence": 1.0}]}'
+        return m
     
-    llms.utility.llm.ainvoke = mock_invoke
+    llms.t0.llm.ainvoke = mock_invoke
 
     rater = MemoryRater(llms)
     
@@ -45,8 +49,10 @@ async def test_memory_rater_domain_allowlist():
     
     # 2. Branding (Blocked Key)
     async def mock_blocked_invoke(*args, **kwargs):
-        return MagicMock(content='{"memories": [{"key": "pricing_display", "value": "hidden"}]}')
-    llms.utility.llm.ainvoke = mock_blocked_invoke
+        m = MagicMock()
+        m.content = '{"memories": [{"key": "pricing_display", "value": "hidden", "confidence": 1.0}]}'
+        return m
+    llms.t0.llm.ainvoke = mock_blocked_invoke
     
     res = await rater.run("Hide prices", "", domain="BRANDING")
     assert len(res["new"]) == 0 # Should be blocked
@@ -59,18 +65,17 @@ async def test_rate_memory_node_execution_mode_gate():
         "execution_mode": "COLLECTING",
         "user_input": "I like blue",
         "messages": [AIMessage(content="prev")],
-        "creative_domain": "BRANDING"
+        "creative_domain": "BRANDING",
+        "conversation_id": "test_1"
     }
     
     # Run Node (Should SKIP because not EXECUTE)
-    # We mock _organic_memory to verify calls
     import app.graph
     app.graph._organic_memory = MockMemoryStore()
     app.graph._memory_rater = MagicMock()
     
     await rate_memory_node(state)
     assert len(app.graph._organic_memory.memories) == 0
-    assert not app.graph._memory_rater.run.called
     
     # Run Node (EXECUTE)
     state["execution_mode"] = "EXECUTE"

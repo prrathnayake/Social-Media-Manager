@@ -24,17 +24,18 @@ class TestControllerRetry(unittest.IsolatedAsyncioTestCase):
     async def test_garbage_recovery(self, mock_sleep, mock_run_llm):
         """Test Case 1: Garbage -> Recovery"""
         # 1. Garbage
-        # 2. Valid JSON
+        # 2. Valid JSON (Must transition from COLLECTING to PROPOSE)
         mock_run_llm.side_effect = [
             (AIMessage(content="I am a robot"), {}),
-            (AIMessage(content='{"next_node": "build_prompt", "execution_mode": "EXECUTE"}'), {})
+            (AIMessage(content='{"next_node": "build_prompt", "execution_mode": "PROPOSE", "approval_required": true, "awaiting_user": false}'), {})
         ]
         
         result = await self.processor.run(self.packet)
         
-        self.assertEqual(result["next_node"], "build_prompt")
+        # Post-processor forces store_answer for PROPOSE mode
+        self.assertEqual(result["next_node"], "store_answer")
+        self.assertEqual(result["execution_mode"], "PROPOSE")
         self.assertEqual(mock_run_llm.call_count, 2)
-        # We assume injection works if retry loop triggered (verified in code)
 
 
     @patch("app.processors.run_llm", new_callable=AsyncMock)
@@ -45,12 +46,13 @@ class TestControllerRetry(unittest.IsolatedAsyncioTestCase):
         # 2. Valid JSON, correct schema
         mock_run_llm.side_effect = [
             (AIMessage(content='{"next_node": "build_prompt"}'), {}),
-            (AIMessage(content='{"next_node": "build_prompt", "execution_mode": "EXECUTE"}'), {})
+            (AIMessage(content='{"next_node": "build_prompt", "execution_mode": "PROPOSE", "approval_required": true, "awaiting_user": false}'), {})
         ]
         
         result = await self.processor.run(self.packet)
         
-        self.assertEqual(result["next_node"], "build_prompt")
+        self.assertEqual(result["next_node"], "store_answer")
+        self.assertEqual(result["execution_mode"], "PROPOSE")
         self.assertEqual(mock_run_llm.call_count, 2)
 
     @patch("app.processors.run_llm", new_callable=AsyncMock)
@@ -64,12 +66,7 @@ class TestControllerRetry(unittest.IsolatedAsyncioTestCase):
         result = await self.processor.run(self.packet)
         
         # Should return fallback object (Safe default)
-        self.assertEqual(result["next_node"], "build_prompt") # fallback_decision default
-        # But we expect Reason to contain error info
-        # Check fallback implementation: ControlDecision._fallback_decision returns safe routing.
-        # Ideally we check logs or the reason string depending on implementation.
-        # Fallback routes to build_prompt usually.
-        
+        self.assertEqual(result["next_node"], "build_prompt") 
         self.assertEqual(mock_run_llm.call_count, 3)
 
     @patch("app.processors.run_llm", new_callable=AsyncMock)
@@ -77,12 +74,13 @@ class TestControllerRetry(unittest.IsolatedAsyncioTestCase):
     async def test_markdown_stripping(self, mock_sleep, mock_run_llm):
         """Verify markdown code blocks are stripped"""
         content = """```json
-{"next_node": "build_prompt", "execution_mode": "EXECUTE"}
+{"next_node": "build_prompt", "execution_mode": "PROPOSE", "approval_required": true, "awaiting_user": false}
 ```"""
         mock_run_llm.return_value = (AIMessage(content=content), {})
         
         result = await self.processor.run(self.packet)
-        self.assertEqual(result["next_node"], "build_prompt")
+        self.assertEqual(result["next_node"], "store_answer")
+        self.assertEqual(result["execution_mode"], "PROPOSE")
 
 if __name__ == '__main__':
     unittest.main()

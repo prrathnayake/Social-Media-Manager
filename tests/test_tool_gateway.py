@@ -10,10 +10,8 @@ import asyncio
 from unittest.mock import MagicMock, AsyncMock
 from app.llm_controller import run_llm
 from langchain_core.messages import AIMessage
-from app.prompt_compiler import builder
-
-# Mock builder.build globally for these tests
-builder.build = MagicMock(return_value={"final_prompt": "test prompt", "meta": {}})
+import app.llm_controller
+import app.prompt_compiler
 
 class MockLLMWrapper:
     def __init__(self):
@@ -37,10 +35,11 @@ async def test_tool_gateway_collecting_mode_blocks_unsafe():
     tools = [generate_media_asset, calc]
     
     mock_wrapper = MockLLMWrapper()
-    # Ensure select_model returns our mock
-    import app.llm_controller
+    # Scoped Mocks
     orig_select = app.llm_controller.select_model
+    orig_build = app.prompt_compiler.builder.build
     app.llm_controller.select_model = MagicMock(return_value=mock_wrapper)
+    app.prompt_compiler.builder.build = MagicMock(return_value={"final_prompt": "test", "meta": {}})
     
     try:
         # Run Gateway (Layer 1)
@@ -54,7 +53,6 @@ async def test_tool_gateway_collecting_mode_blocks_unsafe():
         
         # Verify binding
         # In COLLECTING mode, only SAFE_TOOLS (calc) should be bound
-        # We check the arguments passed to bind_tools
         bound_tools = mock_wrapper.llm.bind_tools.call_args[0][0]
         bound_names = [t.name for t in bound_tools]
         
@@ -62,6 +60,7 @@ async def test_tool_gateway_collecting_mode_blocks_unsafe():
         assert "generate_media_asset" not in bound_names
     finally:
         app.llm_controller.select_model = orig_select
+        app.prompt_compiler.builder.build = orig_build
 
 @pytest.mark.asyncio
 async def test_tool_gateway_execute_mode_allows_domain_tools():
@@ -77,10 +76,11 @@ async def test_tool_gateway_execute_mode_allows_domain_tools():
     tools = [generate_media_asset, calc]
     
     mock_wrapper = MockLLMWrapper()
-    # Ensure select_model returns our mock
-    import app.llm_controller
+    # Scoped Mocks
     orig_select = app.llm_controller.select_model
+    orig_build = app.prompt_compiler.builder.build
     app.llm_controller.select_model = MagicMock(return_value=mock_wrapper)
+    app.prompt_compiler.builder.build = MagicMock(return_value={"final_prompt": "test", "meta": {}})
     
     try:
         await run_llm(
@@ -98,6 +98,7 @@ async def test_tool_gateway_execute_mode_allows_domain_tools():
         
     finally:
         app.llm_controller.select_model = orig_select
+        app.prompt_compiler.builder.build = orig_build
 
 @pytest.mark.asyncio
 async def test_tool_gateway_missing_fields_blocks_unsafe():
@@ -112,9 +113,11 @@ async def test_tool_gateway_missing_fields_blocks_unsafe():
     tools = [generate_media_asset]
     
     mock_wrapper = MockLLMWrapper()
-    import app.llm_controller
+    # Scoped Mocks
     orig_select = app.llm_controller.select_model
+    orig_build = app.prompt_compiler.builder.build
     app.llm_controller.select_model = MagicMock(return_value=mock_wrapper)
+    app.prompt_compiler.builder.build = MagicMock(return_value={"final_prompt": "test", "meta": {}})
     
     try:
         await run_llm(
@@ -127,6 +130,7 @@ async def test_tool_gateway_missing_fields_blocks_unsafe():
         assert not mock_wrapper.llm.bind_tools.called
     finally:
         app.llm_controller.select_model = orig_select
+        app.prompt_compiler.builder.build = orig_build
 
 def test_brief_safety_limits():
     from app.specs import validate_and_patch_domain_brief

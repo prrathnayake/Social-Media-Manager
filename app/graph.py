@@ -422,11 +422,25 @@ from app.prompt_compiler import builder
 from app.agent_tools import ImageBrief
 
 def build_prompt_node(state: State) -> State:
-    res = builder.build(call_id="agent.system", variables={
+    # Map internal state keys to specific prompt variables
+    # (prompt_compiler expects these names)
+    prompt_vars = {
         "summary": state.get("summary", ""),
         "user_input": state["user_input"],
-        "image_brief": json.dumps(state.get("image_brief", {}))
-    })
+        "image_brief": json.dumps(state.get("image_brief", {})),
+        "creative_domain_lower": state.get("creative_domain", "unknown").lower(),
+        "prompt_state_lower": state.get("prompt_state", "gathering").lower(),
+        "retrieved_docs": state.get("retrieved_docs", ""),
+        "organic_memories": state.get("organic_memories", ""),
+        "pinned_memories": state.get("pinned_memories", ""),
+        "verified_notes": state.get("verified_notes", ""),
+        "design_patterns": state.get("design_patterns", "{}"),
+        "active_project": state.get("project_dir", "N/A"),
+        "recent_messages": "\n".join([f"{m.type}: {m.content}" for m in state.get("messages", [])[-5:]])
+    }
+    
+    print(f"DEBUG: build_prompt_node prompt_vars={list(prompt_vars.keys())}")
+    res = builder.build(call_id="agent.system", variables=prompt_vars)
     state["compiled_messages"] = [SystemMessage(content=res["final_prompt"]), HumanMessage(content=state["user_input"])]
     return state
 
@@ -436,7 +450,7 @@ async def generate_node(state: State) -> State:
         call_id="agent.system", 
         variables={"user_input": state["user_input"]},
         state=state,
-        messages=state.get("compiled_messages") or state["messages"],
+        messages=(state.get("compiled_messages") or []) + state["messages"],
         tools=_tools,
         llms=_llms
     )
@@ -444,7 +458,7 @@ async def generate_node(state: State) -> State:
 
 async def run_tools_node(state: State) -> State:
     last = state["messages"][-1]
-    if not last.tool_calls: return state
+    if not getattr(last, "tool_calls", None): return state
     
     # Layer 2: Execution Gate
     from app.specs import UNKNOWN_DOMAIN
@@ -596,7 +610,7 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
     g.add_edge("inspiration_collect", "extract_patterns")
     g.add_edge("extract_patterns", "control_decision")
     g.add_edge("build_prompt", "generate")
-    g.add_conditional_edges("generate", lambda s: "run_tools" if s["messages"][-1].tool_calls else "qa_gate")
+    g.add_conditional_edges("generate", lambda s: "run_tools" if getattr(s["messages"][-1], "tool_calls", None) else "qa_gate")
     g.add_edge("run_tools", "generate")
     g.add_edge("qa_gate", "store_answer")
     g.add_edge("store_answer", "persist")

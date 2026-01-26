@@ -15,7 +15,7 @@ class TestConfidenceControl:
         
     async def test_hybrid_confidence_high(self):
         """Test that high confidence triggers EXECUTE."""
-        response_json = '{"next_node": "research_gate", "execution_mode": "COLLECTING", "approval_required": true, "confidence": 0.9, "questions": ["Who?"]}'
+        response_json = '{"next_node": "research_gate", "execution_mode": "COLLECTING", "approval_required": true, "confidence": 0.9, "questions": ["Who?"], "awaiting_user": true}'
         
         mock_response = MagicMock()
         mock_response.content = response_json
@@ -72,7 +72,7 @@ class TestConfidenceControl:
 
     async def test_intent_switch_logic(self):
         # Similar logic
-        response_json = '{"next_node": "store_answer", "execution_mode": "COLLECTING", "approval_required": true, "confidence": 0.5, "questions": ["Clarify?"]}'
+        response_json = '{"next_node": "store_answer", "execution_mode": "COLLECTING", "approval_required": true, "confidence": 0.5, "questions": ["Clarify?"], "awaiting_user": true}'
         
         mock_response = MagicMock()
         mock_response.content = response_json

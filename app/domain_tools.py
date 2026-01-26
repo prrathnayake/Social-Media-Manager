@@ -12,7 +12,7 @@ DOMAIN_KEYWORDS = {
     "DESIGN": ["design", "poster", "flyer", "social template", "social media template", "banner", "menu", "mockup", "card", "template", "flyer design"],
     "ILLUSTRATION": ["illustration", "draw", "sketch", "character", "mascot", "icon", "art"],
     "ECOMMERCE": ["product", "shop", "store", "listing", "shopify", "woo", "amazon", "goods"],
-    "SOCIAL_CONTENT": ["post", "caption", "reel", "tiktok", "story", "content calendar", "tweet", "linkedin", "instagram"],
+    "SOCIAL_CONTENT": ["post", "caption", "reel", "tiktok", "story", "content calendar", "tweet", "linkedin", "instagram", "social media"],
     "ADVERTISING": ["ad", "creative", "hook", "offer", "landing page copy", "facebook ad", "cpm", "run an ad"],
     "VIDEO": ["video", "script", "storyboard", "shotlist", "youtube", "editing"],
     "PHOTO": ["photo", "shoot", "camera", "picture", "image", "retouch"],

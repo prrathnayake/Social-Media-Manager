@@ -8,6 +8,9 @@ class TestMemoryGates(unittest.TestCase):
         self.mock_llms = MagicMock()
         self.mock_llms.t0 = self.mock_llm
         self.rater = MemoryRater(self.mock_llms)
+        self.GATES_ALLOWED = self.rater.COMMON_KEYS.copy()
+        self.GATES_ALLOWED.add("color_direction")
+        self.GATES_ALLOWED.add("brand_name")
 
     def test_gate_rejects_decisions(self):
         """Should reject 'User chose option A'."""
@@ -20,7 +23,7 @@ class TestMemoryGates(unittest.TestCase):
         user_text = "I think I will go with option A."
         
         self.assertFalse(
-            self.rater._validate_candidate(candidate, user_text),
+            self.rater._validate_candidate(candidate, user_text, self.GATES_ALLOWED),
             "Gate failed to reject blocked pattern 'option'"
         )
 
@@ -35,7 +38,7 @@ class TestMemoryGates(unittest.TestCase):
         user_text = "I like turtles"
         
         self.assertFalse(
-            self.rater._validate_candidate(candidate, user_text),
+            self.rater._validate_candidate(candidate, user_text, self.GATES_ALLOWED),
             "Gate failed to reject invalid key"
         )
 
@@ -50,7 +53,7 @@ class TestMemoryGates(unittest.TestCase):
         user_text = "Maybe Nike"
         
         self.assertFalse(
-            self.rater._validate_candidate(candidate, user_text),
+            self.rater._validate_candidate(candidate, user_text, self.GATES_ALLOWED),
             "Gate failed to reject low confidence"
         )
 
@@ -65,7 +68,7 @@ class TestMemoryGates(unittest.TestCase):
         user_text = "I really want a neon cyan and black aesthetic."
         
         self.assertTrue(
-            self.rater._validate_candidate(candidate, user_text),
+            self.rater._validate_candidate(candidate, user_text, self.GATES_ALLOWED),
             "Gate valid rejection valid preference"
         )
 
@@ -81,7 +84,7 @@ class TestMemoryGates(unittest.TestCase):
         user_text = "I don't have a name yet."
         
         self.assertFalse(
-            self.rater._validate_candidate(candidate, user_text),
+            self.rater._validate_candidate(candidate, user_text, self.GATES_ALLOWED),
             "Gate failed to reject hallucinated quote"
         )
 

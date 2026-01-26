@@ -51,11 +51,11 @@ def test_brief_patching_validation():
     assert "malicious_key" not in new_brief
     assert len(errors) == 1
     
-    # Test Complex Structure Rejection
-    patch_complex = {"brand_name": {"nested": "dict"}}
+    # Test Complex Structure Rejection (Depth > 2)
+    patch_complex = {"brand_name": {"very": {"deep": "nesting"}}}
     new_brief, errors = validate_and_patch_domain_brief(brief, patch_complex, "BRANDING")
     assert new_brief["brand_name"] == "Old" # Should not update
-    assert len(errors) > 0
+    assert any("Depth limit exceeded" in e for e in errors)
 
 def test_domain_tool_policy():
     # Branding
