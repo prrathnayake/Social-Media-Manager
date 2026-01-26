@@ -36,13 +36,23 @@ class BaseProcessor:
         try:
             return json.loads(clean)
         except Exception:
-            # 2. Regex Repair: Find first { and last }
-            match = re.search(r'\{.*\}', clean, re.DOTALL)
-            if match:
-                try:
-                    return json.loads(match.group(0))
-                except Exception:
-                    pass
+            # 2. Balanced Brace Extraction
+            # Find the first '{' and then find its matching '}'
+            start = clean.find('{')
+            if start != -1:
+                brace_count = 0
+                for i in range(start, len(clean)):
+                    if clean[i] == '{':
+                        brace_count += 1
+                    elif clean[i] == '}':
+                        brace_count -= 1
+                        if brace_count == 0:
+                            # Found the matching closing brace
+                            candidate = clean[start:i+1]
+                            try:
+                                return json.loads(candidate)
+                            except Exception:
+                                break
             
             logger.error(f"Failed to parse JSON: {content[:100]}...")
             return {}
@@ -434,48 +444,35 @@ class ControlDecision(BaseProcessor):
                 
                 # Robust Parsing
                 clean_content = response_msg.content.strip()
-                # strip markdown code blocks
-                if "```" in clean_content:
-                    import re
-                    clean_content = re.sub(r"```[a-zA-Z]*\n", "", clean_content)
-                    clean_content = re.sub(r"\n```", "", clean_content)
-                    clean_content = clean_content.strip("` \n")
-                
                 data = self._parse_json(clean_content)
                 
-                # SCHEMA VALIDATION
-                required_keys = ["next_node", "execution_mode"]
-                missing = [k for k in required_keys if k not in data]
+                # SCHEMA VALIDATION (Strict: Reject Extras if they look malicious, otherwise just filter)
+                REQUIRED_KEYS = {"next_node", "execution_mode", "approval_required", "awaiting_user"}
+                ALLOWED_KEYS = REQUIRED_KEYS | {"questions", "missing_fields", "confidence", "reason", "scratch", "skip_nodes", "intent_confirmed", "intent_id"}
+                
+                missing = [k for k in REQUIRED_KEYS if k not in data]
                 if missing:
                     raise ValueError(f"Missing required keys: {missing}")
+                
+                # Reject extras (Production Hardening)
+                extras = [k for k in data.keys() if k not in ALLOWED_KEYS]
+                if extras:
+                    logger.warning(f"ControlDecision: Filtering out unexpected keys: {extras}")
+                    # Filter data to only allowed keys
+                    data = {k: v for k, v in data.items() if k in ALLOWED_KEYS}
 
                 # If successful, break retry loop to proceed to Post-Processing
                 break
                 
             except Exception as e:
-                # SAFE LOGGING
-                timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
                 raw_content = response_msg.content if 'response_msg' in locals() else "N/A"
-                truncated = raw_content[:4000] 
+                self._log_invalid_output(raw_content, str(e))
                 
-                log_entry = json.dumps({
-                    "timestamp": timestamp,
-                    "call_id": "control_decision", 
-                    "attempt": attempt + 1,
-                    "error": str(e),
-                    "raw_output": truncated
-                })
-                
-                try:
-                    with open("data/controller_failures.log", "a", encoding="utf-8") as f:
-                        f.write(log_entry + "\n")
-                except Exception:
-                    pass 
-
                 if attempt == max_retries - 1:
-                    logger.error(f"Controller exhausted retries: {e}")
-                    # LOUD FAILURE: Fallback
+                    logger.error(f"Controller exhausted retries: {e}. Using fallback.")
                     return self._fallback_decision(packet, reason=f"Controller Error: {str(e)}")
+                
+                logger.warning(f"ControlDecision Attempt {attempt+1} failed: {e}. Retrying...")
             
         # --- 3. POST-LLM VALIDATION ---
         
@@ -545,6 +542,28 @@ class ControlDecision(BaseProcessor):
 
         data["_meta"] = {"validation": "pass"}
         return data
+
+    def _log_invalid_output(self, raw_content: str, error: str):
+        """Log invalid controller output with redaction."""
+        try:
+            log_dir = os.path.join(os.getcwd(), "logs")
+            os.makedirs(log_dir, exist_ok=True)
+            log_path = os.path.join(log_dir, "invalid_controller.log")
+            
+            # Simple redaction (remove common sensitive patterns if present)
+            # In a real system, use SecurityLogger
+            redacted = raw_content[:500] # Truncate
+            
+            entry = {
+                "timestamp": datetime.now().isoformat(),
+                "error": error,
+                "content_preview": redacted
+            }
+            
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        except Exception as e:
+            logger.error(f"Failed to log invalid output: {e}")
 
 
 

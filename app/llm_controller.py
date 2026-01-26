@@ -26,16 +26,41 @@ def get_llms():
 GATEWAY_LOG_PATH = "data/llm_gateway.log"
 
 def _log_call(call_id: str, prompt: str, response: str, meta: Dict[str, Any]):
-    """Log LLM call for auditing."""
+    """Log LLM call for auditing with production safeguards."""
+    from app.security import audit_log
+    
+    # 1. Truncate payloads for performance and security
+    # Even in debug, we don't need 100KB logs.
+    MAX_LOG_SIZE = 8192 # 8KB cap
+    
+    def _truncate(text: str) -> str:
+        if not text: return ""
+        if len(text) > MAX_LOG_SIZE:
+            return text[:MAX_LOG_SIZE] + "... [TRUNCATED]"
+        return text
+
+    # 2. Scrub metadata
+    # The audit_log utility handles common credential keys
+    safe_meta = audit_log._scrub(meta)
+    
+    # 3. Handle Payloads (Opt-in)
+    prompt_payload = _truncate(prompt) if settings.log_llm_payloads else "[PAYLOAD_LOGGING_DISABLED]"
+    response_payload = _truncate(response) if settings.log_llm_payloads else "[PAYLOAD_LOGGING_DISABLED]"
+    
+    # Redact variables in meta if present
+    if "variables_used" in safe_meta and isinstance(safe_meta["variables_used"], dict):
+         safe_meta["variables_used"] = audit_log._scrub(safe_meta["variables_used"])
+
     entry = {
         "timestamp": datetime.now().isoformat(),
         "call_id": call_id,
         "prompt_hash": hashlib.md5(prompt.encode()).hexdigest()[:12],
-        "raw_prompt": prompt,
-        "response_full": response,
+        "raw_prompt": prompt_payload,
+        "response_full": response_payload,
         "tokens_est": len(prompt) // 4,
-        "meta": meta
+        "meta": safe_meta
     }
+    
     os.makedirs(os.path.dirname(GATEWAY_LOG_PATH), exist_ok=True)
     with open(GATEWAY_LOG_PATH, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
@@ -119,10 +144,55 @@ async def run_llm(
             packet = {"user_message": query}
         llm = select_model(call_id, packet, llms)
         
-        # Tool Binding
+        # Gateway-Level Tool Filtering (Safe Bind)
         executable = llm.llm
         if tools:
-            executable = executable.bind_tools(tools)
+            # 1. Resolve Intent from State
+            scope = state.get("scope_data", {})
+            # Priority: confirmed_intent -> detected_intent -> scope_data.intent
+            current_intent = (
+                state.get("confirmed_intent") or 
+                state.get("detected_intent") or 
+                scope.get("intent") or 
+                "CHAT_ONLY"
+            )
+            
+            # 2. Get Safe/Allowed Tools
+            from app.tool_policy import SAFE_TOOLS, get_allowed_tools, ToolPolicy
+            from app.processors import ALLOWED_INTENTS
+            
+            allowed_names = get_allowed_tools(current_intent)
+            # Add safe tools to all intents
+            allowed_set = set(allowed_names) | set(SAFE_TOOLS)
+            
+            # 3. Filter Tools Based on Intent & Tier
+            user_tier = state.get("user_tier", "pro")
+            final_tools = []
+            filtered_out = []
+            
+            for t in tools:
+                # Robust name extraction for functions, objects, or mocks
+                name = getattr(t, "name", None)
+                if not name:
+                    name = getattr(t, "__name__", str(t))
+                
+                # Check Policy + Tier
+                is_policy_allowed = name in allowed_set
+                is_tier_allowed = ToolPolicy.allow(name, user_tier)
+                
+                if is_policy_allowed and is_tier_allowed:
+                    final_tools.append(t)
+                else:
+                    filtered_out.append(name)
+            
+            if filtered_out:
+                logger.warning(f"Gateway Filter: Blocked tools for intent {current_intent}: {filtered_out}")
+            
+            if final_tools:
+                executable = executable.bind_tools(final_tools)
+            else:
+                # If no tools allowed for intent, only bind SAFE_TOOLS if they were present
+                logger.info(f"Gateway Filter: No specific tools allowed for {current_intent}. Using safe subset.")
         
         # Invoke real model
         input_msgs = messages if messages else [SystemMessage(content=prompt_text)]

@@ -8,30 +8,41 @@ from app.logger import get_logger
 
 logger = get_logger()
 
+# Tools that are always allowed (read-only or non-destructive)
+SAFE_TOOLS: List[str] = [
+    "calc",
+    "search_project_docs"
+]
+
 TOOL_POLICY: Dict[str, List[str]] = {
     "IMAGE_GENERATION": [
-        "nano_banana_generate",
-        "generate_image"
-    ],
-    "UTILITY_FILE_OP": [
-        "image_convert",
-        "image_resize", 
-        "image_compress",
-        "image_thumbnail",
-        "pdf_extract_text",
-        "pdf_count_pages",
-        "pdf_split"
-    ],
-    "CONTENT_GENERATION": [
-        "search_web",
-        "calc",
-        "save_memory",
-        "forget_memory"
-    ],
-    "RESEARCH": [
+        "generate_media_asset",
+        "update_image_brief",
+        "analyze_image",
         "search_web"
     ],
-    "CHAT": [
+    "BRAND_DESIGN_PACKAGE": [
+        "generate_media_asset",
+        "update_image_brief",
+        "analyze_image",
+        "search_web"
+    ],
+    "POST_CREATION": [
+        "generate_social_content",
+        "schedule_post",
+        "search_web"
+    ],
+    "NEWS_POST": [
+        "search_web",
+        "generate_social_content"
+    ],
+    "SCHEDULE_POST": [
+        "schedule_post"
+    ],
+    "UTILITY_FILE_OP": [
+        "analyze_image"
+    ],
+    "CHAT_ONLY": [
         "calc",
         "save_memory",
         "forget_memory"

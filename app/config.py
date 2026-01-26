@@ -44,6 +44,7 @@ class Settings(BaseModel):
     recent_turns: int = int(os.getenv("RECENT_TURNS", "12"))
     summary_trigger_chars: int = int(os.getenv("SUMMARY_TRIGGER_CHARS", "12000"))
     llm_mock_mode: bool = os.getenv("LLM_MOCK_MODE", "false").lower() == "true"
+    log_llm_payloads: bool = os.getenv("LOG_LLM_PAYLOADS", "false").lower() == "true"
     
     # Tool settings
     max_tool_loops: int = int(os.getenv("MAX_TOOL_LOOPS", "2"))
