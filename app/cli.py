@@ -8,6 +8,7 @@ import json
 import uuid
 import shutil
 import hashlib
+import difflib
 from typing import Optional, List
 
 from rich.console import Console
@@ -227,7 +228,13 @@ class CLIAgent:
                 console.print(f"[red]Command error: {e}[/red]")
                 logger.error(f"Command failed: {cmd} {args_list}", exc_info=True)
         else:
-            console.print(f"[red]Unknown command: {cmd}[/red]")
+            # Fuzzy match attempt
+            all_cmds = list(handlers.keys())
+            matches = difflib.get_close_matches(cmd, all_cmds, n=1, cutoff=0.6)
+            if matches:
+                console.print(f"[red]Unknown command: {cmd}. Did you mean [bold]{matches[0]}[/bold]?[/red]")
+            else:
+                console.print(f"[red]Unknown command: {cmd}. Type /help for a list of commands.[/red]")
             
         return True
 
