@@ -223,7 +223,8 @@ class MemoryRater(BaseProcessor):
                         "type": cand.get("type", "preference"), 
                         "importance": cand.get("importance", 3),
                         "source": cand.get("source", "user"),
-                        "domain_scope": domain # Tag with domain
+                        "domain_scope": domain, # Tag with domain
+                        "scope": cand.get("scope", "PROJECT") # Default to PROJECT if not specified
                     }
                     validated_memories.append(mem_obj)
                     

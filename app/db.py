@@ -153,3 +153,19 @@ def get_project_db(project_dir: str) -> ProjectDB:
     logger.debug(f"Getting project DB for: {project_dir} -> {db_path}")
     return ProjectDB(path=db_path)
 
+
+def get_global_db(user_id: str) -> ProjectDB:
+    """
+    Factory function to create a ProjectDB instance for a user's global memory.
+    
+    This stores cross-project user preferences and stable facts.
+    Location: data/users/<user_id>/global.sqlite3
+    """
+    # Assuming 'data' at root, parallel to 'app'
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    user_dir = os.path.join(root_dir, "data", "users", user_id)
+    db_path = os.path.join(user_dir, "global.sqlite3")
+    
+    logger.debug(f"Getting global DB for user: {user_id} -> {db_path}")
+    return ProjectDB(path=db_path)
+

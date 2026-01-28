@@ -104,6 +104,7 @@ _recent_turns = 12
 _summary_trigger_chars = 12000
 _project_dir = None
 _organic_memory = None
+_global_memory = None  # NEW: Global Memory
 _controller = None
 _tools = []
 _research_gate = None
@@ -112,10 +113,97 @@ _fact_synthesizer = None
 _pattern_extractor = None
 _memory_rater = None
 
-# --- ROUTING LOGIC ---
+# ... (Previous code)
 
-def router(state: State):
-    target = state.get("route", "store_answer")
+def gather_context_node(state: State) -> State:
+    emit("retrieve", "Gathering process context...")
+    def fetch_rag():
+        docs = _rag.search(state["user_input"], k=4)
+        return "\n\n".join([d.page_content for d in docs]) if docs else ""
+    def fetch_organic():
+        # Search BOTH Project and Global memories
+        context_parts = []
+        
+        # 1. Global (User Preferences)
+        if _global_memory:
+            g_mems = _global_memory.search(state["user_input"], k=3)
+            if g_mems:
+                context_parts.append("GLOBAL PREFERENCES:\n" + "\n".join([f"- {m}" for m in g_mems]))
+        
+        # 2. Project (Facts/Decisions)
+        if _organic_memory:
+            p_mems = _organic_memory.search(state["user_input"], k=3)
+            if p_mems:
+                context_parts.append("PROJECT CONTEXT:\n" + "\n".join([f"- {m}" for m in p_mems]))
+                
+        return "\n\n".join(context_parts)
+    def fetch_db():
+        cid = state["conversation_id"]
+        return {
+            "summary": _store.get_summary(cid),
+            "recent": _store.get_recent(cid, limit=_recent_turns),
+            "pinned": "\n".join([f"- {m}" for m in _store.get_user_pinned_memories()])
+        }
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        state["retrieved_docs"] = executor.submit(fetch_rag).result()
+        state["organic_memories"] = executor.submit(fetch_organic).result()
+        db_res = executor.submit(fetch_db).result()
+        state.update({"summary": db_res["summary"], "recent": db_res["recent"], "pinned_memories": db_res["pinned"]})
+    return state
+
+# ... (Previous code)
+
+async def rate_memory_node(state: State) -> State:
+    # Safe Preference Memory (Hardened)
+    if not _organic_memory or state.get("execution_mode") != "EXECUTE": 
+        return state
+
+    last = state["messages"][-1]
+    if "Error:" in last.content and "restricted" in last.content:
+        return state
+        
+    from app.specs import UNKNOWN_DOMAIN
+    domain = state.get("creative_domain", UNKNOWN_DOMAIN)
+
+    # Note: We pass rag_context as empty for now, but in future could pass prev context to avoid dupes
+    res = await _memory_rater.run(state["user_input"], "", domain=domain)
+    
+    for m in res.get("new", []):
+        if m.get("importance", 0) >= 3:
+            content = m["content"]
+            scope = m.get("scope", "PROJECT").upper()
+            
+            # ROUTING LOGIC
+            if scope == "GLOBAL" and _global_memory:
+                 _global_memory.add_memory(content=content, source="user", scope="global")
+                 logger.info(f"Saved GLOBAL preference: {content}")
+            else:
+                 # Default to Project
+                 _organic_memory.add_memory(content=content, source="user", scope="project")
+                 logger.info(f"Saved PROJECT memory for {domain}: {content}")
+            
+    return state
+
+# ... (Previous code)
+
+def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory=None, global_memory=None):
+    global _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _controller, _tools, _research_gate, _inspiration_gate, _fact_synthesizer, _pattern_extractor, _memory_rater
+    _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory = llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory, global_memory
+    
+    _controller = ControlDecision(llms)
+    # ... (Rest of function)
+    
+    # Tools setup
+    from app.agent_tools import generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web
+    from app.tools.vision import analyze_image
+    from app.tools.memory import make_memory_tools
+    _tools = [calc, make_rag_search_tool(rag), generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web, analyze_image]
+    if organic_memory: _tools.extend(make_memory_tools(organic_memory))
+    # NOTE: We can add global memory tools here too if we want manual control, but for now purely implicit.
+    
+    g = StateGraph(State)
+    # ... (Rest of graph definition)
+
     mode = state.get("execution_mode")
     approval = state.get("approval_required")
     skip_nodes = state.get("skip_nodes", [])
@@ -237,10 +325,22 @@ def gather_context_node(state: State) -> State:
         docs = _rag.search(state["user_input"], k=4)
         return "\n\n".join([d.page_content for d in docs]) if docs else ""
     def fetch_organic():
+        # Search BOTH Project and Global memories
+        context_parts = []
+        
+        # 1. Global (User Preferences)
+        if _global_memory:
+            g_mems = _global_memory.search(state["user_input"], k=3)
+            if g_mems:
+                context_parts.append("GLOBAL PREFERENCES:\n" + "\n".join([f"- {m}" for m in g_mems]))
+        
+        # 2. Project (Facts/Decisions)
         if _organic_memory:
-            mems = _organic_memory.search(state["user_input"], k=3)
-            return "\n".join([f"- {m}" for m in mems]) if mems else ""
-        return ""
+            p_mems = _organic_memory.search(state["user_input"], k=3)
+            if p_mems:
+                context_parts.append("PROJECT CONTEXT:\n" + "\n".join([f"- {m}" for m in p_mems]))
+                
+        return "\n\n".join(context_parts)
     def fetch_db():
         cid = state["conversation_id"]
         return {
@@ -536,8 +636,17 @@ async def rate_memory_node(state: State) -> State:
     res = await _memory_rater.run(state["user_input"], "", domain=domain)
     for m in res.get("new", []):
         if m.get("importance", 0) >= 3:
-            _organic_memory.add_memory(content=m["content"], source="user")
-            logger.info(f"Saved preference for {domain}: {m['content']}")
+            content = m["content"]
+            scope = m.get("scope", "PROJECT").upper()
+            
+            # ROUTING LOGIC
+            if scope == "GLOBAL" and _global_memory:
+                 _global_memory.add_memory(content=content, source="user", scope="global")
+                 logger.info(f"Saved GLOBAL preference: {content}")
+            else:
+                 # Default to Project
+                 _organic_memory.add_memory(content=content, source="user", scope="project")
+                 logger.info(f"Saved PROJECT memory for {domain}: {content}")
             
     return state
 
@@ -560,9 +669,9 @@ async def qa_gate_node(state: State) -> State:
         return {"messages": [AIMessage(content=msg)], "answer": msg}
     return state
 
-def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory=None):
-    global _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _controller, _tools, _research_gate, _inspiration_gate, _fact_synthesizer, _pattern_extractor, _memory_rater
-    _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory = llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory
+def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory=None, global_memory=None):
+    global _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _controller, _tools, _research_gate, _inspiration_gate, _fact_synthesizer, _pattern_extractor, _memory_rater
+    _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory = llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory, global_memory
     
     _controller = ControlDecision(llms)
     _research_gate = ResearchGate(llms)

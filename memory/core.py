@@ -332,6 +332,7 @@ class MemoryStore:
                 content TEXT,
                 type TEXT DEFAULT 'fact',
                 source TEXT DEFAULT 'agent',
+                scope TEXT DEFAULT 'project',
                 is_active BOOLEAN DEFAULT 1,
                 archived_at TIMESTAMP,
                 archived_reason TEXT,
@@ -348,6 +349,11 @@ class MemoryStore:
             self.conn.execute("ALTER TABLE organic_memories ADD COLUMN is_active BOOLEAN DEFAULT 1")
             self.conn.execute("ALTER TABLE organic_memories ADD COLUMN archived_at TIMESTAMP")
             self.conn.execute("ALTER TABLE organic_memories ADD COLUMN archived_reason TEXT")
+            
+        try:
+            self.conn.execute("SELECT scope FROM organic_memories LIMIT 1")
+        except:
+             self.conn.execute("ALTER TABLE organic_memories ADD COLUMN scope TEXT DEFAULT 'project'")
         
         # Asset Log table
         self.conn.execute("""
@@ -400,7 +406,7 @@ class MemoryStore:
         except Exception:
             return []
 
-    def add_organic_memory(self, content: str, source: str = "agent", mem_type: str = "fact", importance: str = None) -> None:
+    def add_organic_memory(self, content: str, source: str = "agent", mem_type: str = "fact", importance: str = None, scope: str = "project") -> None:
         """
         Add a persistent organic memory.
         
@@ -409,14 +415,15 @@ class MemoryStore:
             source: Source of memory ('user' or 'agent')
             mem_type: Type classification ('fact', 'preference', 'brand_rule', 'decision')
             importance: Optional importance level (for compatibility, currently unused)
+            scope: Scope of memory ('project' or 'global')
         """
         try:
             self.conn.execute(
-                "INSERT INTO organic_memories (content, source, type) VALUES (?, ?, ?)",
-                (content, source, mem_type)
+                "INSERT INTO organic_memories (content, source, type, scope) VALUES (?, ?, ?, ?)",
+                (content, source, mem_type, scope)
             )
             self.conn.commit()
-            logger.info(f"Added organic memory (source={source}, type={mem_type})")
+            logger.info(f"Added organic memory (source={source}, type={mem_type}, scope={scope})")
         except Exception as e:
             logger.error(f"Failed to add organic memory: {e}")
 
