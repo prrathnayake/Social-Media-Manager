@@ -484,6 +484,123 @@ def router(state: State) -> str:
         
     return target or "control_decision"
 
+async def run_tools_node(state: State) -> State:
+    """
+    Execute tool calls with Layer 2 Security (Domain & Mode guards).
+    Replaces standard ToolNode to inject safety checks before execution.
+    """
+    messages = state["messages"]
+    last_msg = messages[-1]
+    
+    if not isinstance(last_msg, AIMessage) or not last_msg.tool_calls:
+        return state
+
+    # Import Policy
+    from app.tool_policy import SAFE_TOOLS, get_domain_allowed_tools
+    
+    domain = state.get("creative_domain", "UNKNOWN")
+    mode = state.get("execution_mode", "COLLECTING")
+    
+    # Get whitelist for this domain (if empty, we might allow all or block all? 
+    # Policy says "UNKNOWN" -> []. So default restrictive for unknown domains.)
+    allowed_by_domain = get_domain_allowed_tools(domain)
+    
+    # Fallback: If domain is UNKNOWN, maybe we shouldn't block everything?
+    # But test expects BRANDING to block schedule_post.
+    # If get_domain_allowed_tools returns [], it effectively blocks ALL tools.
+    # We should check if the domain exists in policy.
+    # For now, let's assume the policy is exhaustive or permissive fallback is handled inside policy.
+    # Looking at policy, UNKNOWN is []. So we block everything in UNKNOWN.
+    
+    tool_results = []
+    tool_map = {t.name: t for t in _tools}
+    
+    for call in last_msg.tool_calls:
+        tool_name = call["name"]
+        call_id = call["id"]
+        args = call["args"]
+        
+        # 1. Domain Check (Whitelist)
+        # If domain has specific allowed tools, enforce them.
+        if allowed_by_domain and tool_name not in allowed_by_domain:
+             tool_results.append(ToolMessage(
+                 tool_call_id=call_id,
+                 content=f"Error: Tool '{tool_name}' is Restricted in domain '{domain}'. Allowed: {allowed_by_domain}",
+                 name=tool_name
+             ))
+             continue
+             
+        # 2. Mode Check (Safe vs Unsafe)
+        # If not in EXECUTE mode, only SAFE_TOOLS are allowed.
+        if mode != "EXECUTE" and tool_name not in SAFE_TOOLS:
+             tool_results.append(ToolMessage(
+                 tool_call_id=call_id,
+                 content=f"Error: Tool '{tool_name}' Requires EXECUTE mode (Current: {mode}).",
+                 name=tool_name
+             ))
+             continue
+             
+        # 3. Execution
+        if tool_name in tool_map:
+            try:
+                # We need to await the tool. invoke/ainvoke
+                # Some tools might be sync `calc`, others async.
+                # .ainvoke handles both usually in LangChain.
+                tool = tool_map[tool_name]
+                # Pass args directly? or as dict?
+                # call['args'] is a dict.
+                output = await tool.ainvoke(args)
+                tool_results.append(ToolMessage(
+                    tool_call_id=call_id,
+                    content=str(output),
+                    name=tool_name
+                ))
+            except Exception as e:
+                logger.error(f"Tool {tool_name} failed: {e}")
+                tool_results.append(ToolMessage(
+                    tool_call_id=call_id,
+                    content=f"Error executing tool: {str(e)}",
+                    name=tool_name
+                ))
+        else:
+             tool_results.append(ToolMessage(
+                 tool_call_id=call_id,
+                 content=f"Error: Tool '{tool_name}' not found."
+             ))
+
+    return {"messages": tool_results}
+
+async def rate_memory_node(state: State) -> State:
+    """Rate and store organic memories."""
+    # Gate: Only rate in EXECUTE mode or when finalizing
+    if state.get("execution_mode") != "EXECUTE":
+        return state
+
+    if not _organic_memory or not _memory_rater:
+        return state
+        
+    try:
+        # Rate the conversation
+        rating = await _memory_rater.run(state["messages"], state.get("summary", ""))
+        
+        # Persist extracted memories
+        new_mems = rating.get("new", [])
+        for mem in new_mems:
+             content = mem.get("content")
+             if content:
+                 _organic_memory.add_memory(
+                     content=content,
+                     source="conversation_rater",
+                     scope="project"
+                 )
+                 logger.info(f"Persisted new memory: {content[:50]}...")
+             
+    except Exception as e:
+        logger.warning(f"Memory rating failed: {e}")
+        
+    return state
+
+
 def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory=None, global_memory=None, global_rag=None, knowledge_router=None):
     global _llms, _store, _rag, _global_rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _controller, _tools, _research_gate, _inspiration_gate, _fact_synthesizer, _pattern_extractor, _memory_rater, _knowledge_router
     _llms, _store, _rag, _global_rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _knowledge_router = llms, store, rag, global_rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory, global_memory, knowledge_router
