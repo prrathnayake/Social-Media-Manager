@@ -81,7 +81,9 @@ The agent supports multiple search backends, configurable via `.env`:
 ### Toolset
 *   **Vision**: `analyze_image` (GPT-4o Vision) for understanding image assets.
 *   **Generation**: hooks for `generate_social_content` and `generate_media`.
-*   **Global Knowledge**: RAG integration injects "Nano Banana" optimization guidelines into image prompts.
+*   **Global Knowledge System**: Context-aware injection of static knowledge (Branding, Compliance, Design) via `KnowledgeRouter`.
+*   **Knowledge Governance**: Strict Manifest-driven routing logic (`KNOWLEDGE_MANIFEST.md`) ensuring content safety and conflict resolution.
+*   **Image Optimization**: Automatic application of "Nano Banana" styling for image generation.
 *   **Scheduling**: `schedule_post` for calendar management.
 
 ---

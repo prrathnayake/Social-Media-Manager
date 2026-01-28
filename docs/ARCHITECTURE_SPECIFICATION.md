@@ -63,7 +63,13 @@ Memory is isolated per-project (`data/projects/<project_id>`) and follows a tier
   - **Allowlist/Blocklist**: Phrases like "Option A" or vague statements are strictly blocked.
 - **Storage**: Persistent SQLite DB.
 
-### C. Context Assembler - `app/context.py`
+### C. Global Knowledge System - `app/rag.py` (Global)
+- **Source**: `knowledge/` folder containing sorted markdown subfolders (e.g., `ad_compliance`, `branding`).
+- **Routing**: `KnowledgeRouter` (`app/processors.py`) scans user input to select only relevant subfolders based on a **Governance Manifest**.
+- **Governance**: `knowledge/KNOWLEDGE_MANIFEST.md` defines rules, forbidden contexts, and priority levels used by the router.
+- **Image Optimization**: If image generation is detected, the `nano_banana_prompting` folder is automatically routed.
+
+### D. Context Assembler - `app/context.py`
 - **Filtering**: Prevents "Context Bleed" by only injecting memory keys explicitly allowed by the `ContextPolicy` for a given prompt.
 
 ---

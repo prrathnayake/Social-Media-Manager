@@ -95,16 +95,17 @@ class State(TypedDict, total=False):
     domain_brief: dict
     domain_missing_fields: List[str]
 
-# --- GLOBALS (Initialized in build_graph) ---
+# --- GLOBALS ---
 _llms = None
 _store = None
 _rag = None
+_global_rag = None # NEW
 _prefs = None
 _recent_turns = 12
 _summary_trigger_chars = 12000
 _project_dir = None
 _organic_memory = None
-_global_memory = None  # NEW: Global Memory
+_global_memory = None
 _controller = None
 _tools = []
 _research_gate = None
@@ -112,6 +113,54 @@ _inspiration_gate = None
 _fact_synthesizer = None
 _pattern_extractor = None
 _memory_rater = None
+_knowledge_router = None # NEW
+
+# ...
+
+def gather_context_node(state: State) -> State:
+    emit("retrieve", "Gathering process context...")
+    
+    # 0. Route Global Knowledge
+    # Note: Using asyncio run in thread if needed, or better, make this node async?
+    # LangGraph nodes can be async. Let's make gather_context_node async if possible.
+    # But wait, gather_context_node is def (sync) in current file map? 
+    # Let's check signature. The original file showed `def gather_context_node`.
+    # We can invoke async runner inside or just make it async.
+    # For safety, let's keep it sync wrapper or check if we can switch to async.
+    # Actually, ThreadPoolExecutor is used below, so it's sync.
+    # We'll use a helper to run async router.
+    
+    from app.llm_controller import run_llm # ensure import if used, but router uses it internally
+    
+    selected_categories = []
+    if _knowledge_router:
+        # We need to run this async method synchronously here or change node to async
+        import asyncio
+        try:
+             # simple loop for now
+             selected_categories = asyncio.run(_knowledge_router.run(state["user_input"]))
+        except Exception as e:
+             logger.warning(f"Failed to route knowledge: {e}")
+             # Fallback: could default to all or none. None is safer.
+
+    def fetch_rag():
+        # 1. Project RAG (Standard)
+        docs = _rag.search(state["user_input"], k=4)
+        project_txt = "\n\n".join([d.page_content for d in docs]) if docs else ""
+        
+        # 2. Global Knowledge (New)
+        if hasattr(_rag, "knowledge_dir") and selected_categories: # Check if _rag is GlobalRAG? No, _rag is ProjectRAG.
+             # We need access to GlobalRAG. 
+             # Wait, in the graph, `_rag` is typically ProjectRAG.
+             # We need a `_global_rag` instance or access method.
+             # The plan didn't explicitly add `_global_rag` global var, but we should.
+             pass
+        return project_txt
+
+    # REVISIT: We need _global_rag in globals.
+    pass 
+
+# ... (rest of file)
 
 # ... (Previous code)
 
@@ -321,9 +370,48 @@ def guard_rail_node(state: State) -> State:
 
 def gather_context_node(state: State) -> State:
     emit("retrieve", "Gathering process context...")
+    
+    # --- Global Knowledge Routing ---
+    selected_categories = []
+    if _knowledge_router:
+        try:
+            # Run async router synchronously via asyncio.run (simple blocking)
+            import asyncio
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            
+            if not loop:
+                 selected_categories = asyncio.run(_knowledge_router.run(state["user_input"]))
+            else:
+                 # If loop exists (e.g. testing), we skip or need async redesign.
+                 # For now, safe failover.
+                 pass
+                 
+        except Exception as e:
+            logger.warning(f"Knowledge routing failed: {e}")
+
     def fetch_rag():
+        # 1. Project RAG (Standard)
         docs = _rag.search(state["user_input"], k=4)
-        return "\n\n".join([d.page_content for d in docs]) if docs else ""
+        project_txt = "\n\n".join([d.page_content for d in docs]) if docs else ""
+        
+        # 2. Global Knowledge (New)
+        knowledge_txt = ""
+        if _global_rag and selected_categories:
+             try:
+                 k_docs = _global_rag.search(state["user_input"], k=3, categories=selected_categories)
+                 if k_docs:
+                     knowledge_txt = "KNOWLEDGE GUIDELINES:\n" + "\n\n".join([d.page_content for d in k_docs])
+             except Exception as e:
+                 logger.warning(f"Global RAG search failed: {e}")
+
+        combined = []
+        if knowledge_txt: combined.append(knowledge_txt)
+        if project_txt: combined.append(project_txt)
+        return "\n\n---\n\n".join(combined)
+
     def fetch_organic():
         # Search BOTH Project and Global memories
         context_parts = []
@@ -669,9 +757,9 @@ async def qa_gate_node(state: State) -> State:
         return {"messages": [AIMessage(content=msg)], "answer": msg}
     return state
 
-def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory=None, global_memory=None):
-    global _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _controller, _tools, _research_gate, _inspiration_gate, _fact_synthesizer, _pattern_extractor, _memory_rater
-    _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory = llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory, global_memory
+def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory=None, global_memory=None, global_rag=None, knowledge_router=None):
+    global _llms, _store, _rag, _global_rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _controller, _tools, _research_gate, _inspiration_gate, _fact_synthesizer, _pattern_extractor, _memory_rater, _knowledge_router
+    _llms, _store, _rag, _global_rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _knowledge_router = llms, store, rag, global_rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory, global_memory, knowledge_router
     
     _controller = ControlDecision(llms)
     _research_gate = ResearchGate(llms)
@@ -679,6 +767,9 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
     _fact_synthesizer = FactSynthesizer(llms)
     _pattern_extractor = PatternExtractor(llms)
     _memory_rater = MemoryRater(llms)
+    if not knowledge_router:
+         from app.processors import KnowledgeRouter
+         _knowledge_router = KnowledgeRouter(llms)
     
     # Tools setup
     from app.agent_tools import generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web

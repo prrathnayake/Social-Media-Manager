@@ -3,6 +3,9 @@ import json
 import asyncio
 import random
 import time
+import os
+from datetime import datetime
+from datetime import datetime
 from typing import List, Dict, Any, Optional
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -232,9 +235,8 @@ class MemoryRater(BaseProcessor):
                 "new": validated_memories,
                 "conflicts": conflicting_memories
             }
-            
         except Exception as e:
-            logger.warning(f"Memory extraction failed: {e}")
+            logger.error(f"Memory extraction failed: {e}")
             return {"new": [], "conflicts": []}
 
     def _validate_candidate(self, cand: Dict, user_text: str, allowed_keys: set) -> bool:
@@ -249,19 +251,16 @@ class MemoryRater(BaseProcessor):
         # === USER SOURCE VALIDATOR ===
         key = cand.get("key")
         if not key and ":" in cand.get("content", ""):
-             key = cand["content"].split(":")[0].strip()
+                key = cand["content"].split(":")[0].strip()
         
         value = cand.get("value", "").lower()
         if not value and ":" in cand.get("content", ""):
-             value = cand["content"].split(":")[1].strip().lower()
+                value = cand["content"].split(":")[1].strip().lower()
 
         quote = cand.get("source_quote", "").strip()
         
         # 1. Key Check
         if key not in allowed_keys:
-            return False
-            # Only warn if it looks like a preference key attempt
-            # logger.warning(f"Memory Gate: Rejected invalid key '{key}'")
             return False
             
         # 2. Blocklist Check
@@ -282,6 +281,129 @@ class MemoryRater(BaseProcessor):
             return False
             
         return True
+
+
+class KnowledgeRouter(BaseProcessor):
+    """
+    Analyzes user input to determine which Global Knowledge folders are relevant.
+    Enforces governance rules defined in KNOWLEDGE_MANIFEST.md.
+    """
+    def __init__(self, llm_client):
+        super().__init__(llm_client)
+        from app.config import settings
+        self.knowledge_dir = settings.knowledge_dir
+        self.manifest = self._load_manifest()
+
+    def _load_manifest(self) -> Dict[str, Any]:
+        """Load and parse the knowledge manifest."""
+        manifest_path = os.path.join(self.knowledge_dir, "KNOWLEDGE_MANIFEST.md")
+        if not os.path.exists(manifest_path):
+            return {}
+            
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            # Basic JSON extraction from markdown code block
+            # Assumes format: ```json\n{...}\n```
+            if "```json" in content:
+                json_str = content.split("```json")[1].split("```")[0].strip()
+                return json.loads(json_str)
+            return {}
+        except Exception as e:
+            logger.error(f"Failed to load Knowledge Manifest: {e}")
+            return {}
+
+    def get_available_categories(self) -> List[str]:
+        """List subfolders in knowledge dir."""
+        if not os.path.exists(self.knowledge_dir):
+            return []
+        
+        folders = []
+        for name in os.listdir(self.knowledge_dir):
+            path = os.path.join(self.knowledge_dir, name)
+            if os.path.isdir(path):
+                folders.append(name)
+        return folders
+
+    async def run(self, user_input: str) -> Dict[str, Any]:
+        """Returns List[str] of categories or Dict with debug info."""
+        available = self.get_available_categories()
+        if not available:
+            return []
+            
+        # Build context from Manifest
+        rules_context = []
+        for cat in available:
+            meta = self.manifest.get(cat, {})
+            # Decay check - 90 days
+            last_reviewed = meta.get("last_reviewed", "2024-01-01")
+            try:
+                reviewed_dt = datetime.strptime(last_reviewed, "%Y-%m-%d")
+                days_diff = (datetime.now() - reviewed_dt).days
+                is_stale = days_diff > 90
+            except:
+                is_stale = False
+                
+            entry = f"- {cat}: {meta.get('purpose', 'No description')}"
+            if meta.get("triggers"):
+                entry += f"\n  TRIGGERS: {', '.join(meta['triggers'])}"
+            if meta.get("forbidden"):
+                entry += f"\n  FORBIDDEN: {', '.join(meta['forbidden'])}"
+            if is_stale:
+                entry += " [WARNING: STALE]"
+                
+            rules_context.append(entry)
+
+        system_prompt = (
+            "You are a Knowledge Governance Librarian. Your goal is to select the exact right knowledge folders for the user's request, respecting all governance rules.\n\n"
+            "AVAILABLE KNOWLEDGE SETS:\n"
+            f"{chr(10).join(rules_context)}\n\n"
+            "INSTRUCTIONS:\n"
+            "1. Analyze the user request against the TRIGGERS and FORBIDDEN rules.\n"
+            "2. Select ONLY folders where triggers match and context is NOT forbidden.\n"
+            "3. Provide specific reasoning for each selection.\n"
+            "4. Return a JSON object with 'relevant_categories' (list) and 'reasoning' (string).\n"
+            "Example: {\"relevant_categories\": [\"ad_compliance\"], \"reasoning\": \"User mentions Facebook Ads...\"}"
+        )
+        
+        try:
+            response_msg, _ = await run_llm(
+                call_id="knowledge.route",
+                variables={
+                    "user_input": user_input,
+                    "system_prompt": system_prompt
+                },
+                llms=self.llms,
+                response_format={"type": "json_object"}
+            )
+            
+            data = self._parse_json(response_msg.content)
+            selected = data.get("relevant_categories", [])
+            
+            # Filter valid
+            valid = [c for c in selected if c in available]
+            
+            # --- PRIORITY SORTING ---
+            # Lower number = Higher priority
+            def get_priority(cat):
+                return self.manifest.get(cat, {}).get("priority", 99)
+            
+            valid.sort(key=get_priority)
+            
+            if valid:
+                logger.info(f"Knowledge Router: {valid} | Reason: {data.get('reasoning')}")
+                
+            # Explainability Log (Internal)
+            if data.get("reasoning"):
+                # Ideally write to a governance log
+                pass
+                
+            return valid
+            
+        except Exception as e:
+            logger.warning(f"Knowledge routing failed: {e}")
+            return []
+
 
 class QualityGate(BaseProcessor):
     async def run(self, user_request: str, context: str) -> Dict[str, Any]:
@@ -320,13 +442,10 @@ class ControlDecision(BaseProcessor):
         
         # Hybrid Confidence Factors (Defaults)
         llm_conf = 0.0
-        mem_density = 0.0 # TODO: Pass in packet
-        pattern_match = 0.0 # TODO: Pass in packet
-        task_familiarity = 0.0 # TODO: Pass in packet
         
         # --- 0. DETERMINISTIC INTENT OVERRIDES (Highest Priority) ---
         
-        # Override 0: LATCH FORCE (If already confirmed by Graph, don't ask LLM)
+        # Override 0: LATCH FORCE
         if packet.get("intent_confirmed"):
              logger.info("Deterministic Override: Intent already confirmed (Latch).")
              return {
@@ -340,11 +459,11 @@ class ControlDecision(BaseProcessor):
                 "reason": "Latch override"
             }
         
-        # Override 1: CONFIRMATION -> FLIP TO EXECUTE
+        # Override 1: CONFIRMATION
         if re.search(r"^\s*(confirm|approved|go ahead|do it|yes|proceed|execute)(\b|[.,!])", user_msg):
             logger.info("Deterministic Override: User confirmed execution.")
             return {
-                "next_node": "build_prompt", # Skip right to execution
+                "next_node": "build_prompt", 
                 "execution_mode": "EXECUTE",
                 "approval_required": False,
                 "awaiting_user": False,
@@ -355,7 +474,7 @@ class ControlDecision(BaseProcessor):
                 "reason": "Deterministic approval override"
             }
             
-        # Override 2: CHANGE/STOP -> REVERT TO COLLECTING
+        # Override 2: CHANGE/STOP
         if re.search(r"^\s*(change|edit|not yet|no|wait|stop)(\b|[.,!])", user_msg):
             logger.info("Deterministic Override: User requested change/stop.")
             return {
@@ -370,7 +489,7 @@ class ControlDecision(BaseProcessor):
                 "reason": "Deterministic rejection override"
             }
 
-        # Override 3: GREETING -> DIRECT RESPONSE (COLLECTING)
+        # Override 3: GREETING
         if re.search(r"^\s*(hi|hello|hey|good morning|howdy|greetings)(\b|[.,!?]|$)", user_msg):
             logger.info("Deterministic Override: Greeting detected.")
             return {
@@ -384,16 +503,9 @@ class ControlDecision(BaseProcessor):
             }
             
         # --- 1. TRAFFIC LIGHT ENFORCEMENT ---
-        
-        # GREEN LIGHT: If we are ALREADY in EXECUTE mode, STAY in EXECUTE mode.
-        # Do NOT ask the LLM "what to do". just build prompt and run tools.
         if current_mode == "EXECUTE" or packet.get("intent_confirmed"):
-             # CHECK FOR RESEARCH OVERRIDE
-             # If user explicitly asks to research/search/find in EXECUTE mode, allow it.
              if any(k in user_msg for k in ["research", "search", "find data", "look up", "gather info"]):
                   logger.info("Traffic Light: GREEN -> YELLOW (Research Override Requested)")
-                  # Let it flow to LLM to decide (likely research_gate), or force a check.
-                  # Better: Pass through to LLM decision logic, do NOT return early.
                   pass 
              else:
                  logger.info("Traffic Light: GREEN (Execution Pipeline Force)")
@@ -408,24 +520,17 @@ class ControlDecision(BaseProcessor):
                     "reason": "Forced execution pipeline"
                 }
 
-        # YELLOW LIGHT: PROPOSE mode. Check if user APPROVES or QUESTIONS.
-        
-        # --- 2. LLM DECISION (For COLLECTING/PROPOSING) ---
-        
-        # Retry Loop Configuration
+        # --- 2. LLM DECISION ---
         max_retries = 3
         
         for attempt in range(max_retries):
             try:
-                # Inject Inspiration Latch info into constraints
                 constraints = packet.get("constraints", [])
                 if packet.get("inspiration_done"):
                     constraints.append("Block inspiration_gate (already done).")
                 if packet.get("research_done"):
                     constraints.append("Block research_gate (already done).")
                 
-                # Dynamic Variables
-                user_msg = packet.get("user_message", "").strip().lower()
                 run_vars = {
                     "execution_mode": current_mode,
                     "user_message": user_msg,
@@ -434,16 +539,10 @@ class ControlDecision(BaseProcessor):
                     "intent_id": current_intent_id
                 }
                 
-                # RETRY STRATEGY: Inject strict instructions on retry
-                messages_override = None
                 if attempt > 0:
                      logger.warning(f"ControlDecision Retry {attempt}/{max_retries} (Jittering)")
-                     # Jittered backoff: 150-400ms
                      await asyncio.sleep(random.uniform(0.15, 0.40))
-                     
-                     # Append strict instruction to USER message to force attention
                      strict_instruction = "\n\nCRITICAL: Previous response was invalid. Output MUST be a single valid JSON object. No markdown. No text."
-                     # We only modify the variable passed to the prompt builder
                      run_vars["user_message"] = user_msg + strict_instruction
 
                 response_msg, meta = await run_llm(
@@ -452,11 +551,9 @@ class ControlDecision(BaseProcessor):
                     llms=self.llms
                 )
                 
-                # Robust Parsing
                 clean_content = response_msg.content.strip()
                 data = self._parse_json(clean_content)
                 
-                # SCHEMA VALIDATION (Strict: Reject Extras if they look malicious, otherwise just filter)
                 REQUIRED_KEYS = {"next_node", "execution_mode", "approval_required", "awaiting_user"}
                 ALLOWED_KEYS = REQUIRED_KEYS | {"questions", "missing_fields", "confidence", "reason", "scratch", "skip_nodes", "intent_confirmed", "intent_id", "creative_domain", "job_type", "domain_brief_patch"}
                 
@@ -464,14 +561,11 @@ class ControlDecision(BaseProcessor):
                 if missing:
                     raise ValueError(f"Missing required keys: {missing}")
                 
-                # Reject extras (Production Hardening)
                 extras = [k for k in data.keys() if k not in ALLOWED_KEYS]
                 if extras:
                     logger.warning(f"ControlDecision: Filtering out unexpected keys: {extras}")
-                    # Filter data to only allowed keys
                     data = {k: v for k, v in data.items() if k in ALLOWED_KEYS}
 
-                # If successful, break retry loop to proceed to Post-Processing
                 break
                 
             except Exception as e:
@@ -485,18 +579,14 @@ class ControlDecision(BaseProcessor):
                 logger.warning(f"ControlDecision Attempt {attempt+1} failed: {e}. Retrying...")
             
         # --- 3. POST-LLM VALIDATION ---
-        
-        # Logic: If LLM wants to go to EXECUTE but approval_required=True, force PROPOSE first.
         if data.get("execution_mode") == "EXECUTE" and data.get("approval_required"):
              logger.warning("Controller wanted EXECUTE but approval_required is True. Downgrading to PROPOSE.")
              data["execution_mode"] = "PROPOSE"
-             data["next_node"] = "store_answer" # Ask for confirmation
+             data["next_node"] = "store_answer"
              
-        # Logic: If PROPOSE mode, next_node must be store_answer (to present plan).
         if data.get("execution_mode") == "PROPOSE":
              data["next_node"] = "store_answer"
              
-        # Logic: Block re-entry to gates
         node = data.get("next_node")
         if packet.get("research_done") and node == "research_gate":
              logger.warning("Controller tried research loop. Forcing store_answer.")
@@ -506,7 +596,6 @@ class ControlDecision(BaseProcessor):
              logger.warning("Controller tried inspiration loop. Forcing store_answer.")
              data["next_node"] = "store_answer"
 
-        # 2. Validation
         is_valid = self._validate_decision(data, packet)
         if not is_valid:
             logger.warning(f"Invalid controller decision: {data}")
@@ -514,40 +603,24 @@ class ControlDecision(BaseProcessor):
             fallback["_meta"] = {"validation": "fail", "raw_output": data}
             return fallback
 
-        # EXTRACT CONFIDENCE
-        llm_conf = float(data.get("confidence", 0.5))
-        
-        # CALCULATE HYBRID CONFIDENCE
-        # Using placeholder values for now as they aren't in packet yet
-        # Once we wire up FAISS/Asset checks to builder, we can pass them.
-        # confidence = (0.4 * llm_conf) + (0.3 * mem_density) + (0.2 * pattern_match) + (0.1 * task_familiarity)
-        
-        # Simplified for Phase 1 (LLM driven but with strict weights)
-        final_confidence = llm_conf 
-        
+        final_confidence = float(data.get("confidence", 0.5))
         data["confidence"] = final_confidence
-        data["intent_id"] = current_intent_id # Update intent tracking
+        data["intent_id"] = current_intent_id
         
-        # HANDLING CLARIFICATION LIMITS
         if data.get("questions"):
-            # Check if we are allowed to ask
             if clarification_attempts >= 1:
                 if final_confidence < 0.8:
                      logger.warning("Control: Max clarification reached & Low Confidence. Forcing Assumption.")
-                     # Force Execute with assumption
                      data["execution_mode"] = "EXECUTE"
                      data["next_node"] = "build_prompt"
                      data["questions"] = []
                      data["approval_required"] = False
                      
-                     # Log Assumption
                      assumption = f"User intent unclear after 1 attempt. Proceeding with best guess based on keywords: {user_msg[:50]}..."
                      logger.info(f"ASSUMPTION_LOG: {assumption}")
-                     data["scratch"] = {"assumption": assumption} # To be shown to user?
+                     data["scratch"] = {"assumption": assumption}
                      
             else:
-                # Allowed to ask.
-                # Logic: If we are asking, we stay in COLLECTING (or PROPOSE)
                 pass
 
         data["_meta"] = {"validation": "pass"}
@@ -560,8 +633,6 @@ class ControlDecision(BaseProcessor):
             os.makedirs(log_dir, exist_ok=True)
             log_path = os.path.join(log_dir, "invalid_controller.log")
             
-            # Simple redaction (remove common sensitive patterns if present)
-            # In a real system, use SecurityLogger
             redacted = raw_content[:500] # Truncate
             
             entry = {
@@ -575,8 +646,6 @@ class ControlDecision(BaseProcessor):
         except Exception as e:
             logger.error(f"Failed to log invalid output: {e}")
 
-
-
     def _validate_decision(self, data: Dict, packet: Dict) -> bool:
         """Ensure decision follows hard rules."""
         required_keys = ["next_node", "execution_mode", "approval_required"]
@@ -587,37 +656,28 @@ class ControlDecision(BaseProcessor):
         node = data["next_node"]
         appr = data["approval_required"]
         
-        # Rule: EXECUTE mode cannot ask questions
         if mode == "EXECUTE" and data.get("questions"):
             return False
             
-        # Rule: If approval_required, block generate/run_tools
         if appr and node in ["generate", "run_tools"]:
             return False
         
-        # Rule: Prevent research loop - if research was already done, block research_gate
         if packet.get("research_done") and node == "research_gate":
             logger.warning("Validation: Blocking research_gate - research already done")
             return False
             
-        # Rule: Prevent research loop - if research_attempts >= 1, block research_gate
         if packet.get("research_attempts", 0) >= 1 and node == "research_gate":
             logger.warning("Validation: Blocking research_gate - max attempts reached")
             return False
             
-        # --- TRAFFIC LIGHT RULES ---
-        
-        # 1. COLLECTING -> Must go to PROPOSE, not EXECUTE
         if packet.get("execution_mode") == "COLLECTING" and mode == "EXECUTE":
             logger.warning("Validation: Invalid jump COLLECTING -> EXECUTE. Must PROPOSE first.")
             return False
             
-        # 2. PROPOSE -> Must require approval
         if mode == "PROPOSE" and not appr:
             logger.warning("Validation: PROPOSE mode must have approval_required=True.")
             return False
             
-        # 3. EXECUTE -> No Research/Inspiration
         if mode == "EXECUTE" and node in ["research_gate", "inspiration_gate", "synthesize", "extract_patterns"]:
             logger.warning(f"Validation: Blocked {node} in EXECUTE mode.")
             return False
@@ -628,7 +688,7 @@ class ControlDecision(BaseProcessor):
         """Safe default: Route to build_prompt for response generation."""
         logger.warning(f"Controller fallback triggered: {reason}")
         return {
-            "next_node": "build_prompt",  # Generate a response instead of empty store_answer
+            "next_node": "build_prompt", 
             "execution_mode": packet.get("execution_mode", "COLLECTING"),
             "approval_required": False,
             "awaiting_user": False,

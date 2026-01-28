@@ -294,8 +294,14 @@ class GlobalRAG(ProjectRAG):
         new_manifest = manifest.copy()
         
         # Walk directory
-        for root, _, files in os.walk(self.knowledge_dir):
-            for file in files:
+        for root, dirs, files in os.walk(self.knowledge_dir):
+             # Determine category from folder name
+             # If root is 'knowledge/', category is 'general'
+             # If 'knowledge/foo', category is 'foo'
+             rel_path = os.path.relpath(root, self.knowledge_dir)
+             category = "general" if rel_path == "." else rel_path.replace(os.sep, "_")
+             
+             for file in files:
                 ext = os.path.splitext(file)[1].lower()
                 if ext not in supported_exts:
                     continue
@@ -309,7 +315,7 @@ class GlobalRAG(ProjectRAG):
                         logger.warning(f"Skipping large file {file} ({os.path.getsize(path)//1024//1024}MB > 10MB)")
                         continue
 
-                    file_id = f"global:{file}"
+                    file_id = f"global:{category}:{file}"
                     
                     # Skip if already ingested and not modified
                     if file_id in manifest and manifest[file_id] == mtime:
@@ -329,11 +335,11 @@ class GlobalRAG(ProjectRAG):
                             content = raw.decode("latin-1", errors="ignore")
                             
                     if content:
-                        # Ingest
-                        n = self.ingest_texts([content], source=file_id)
+                        # Ingest with Category Metadata
+                        n = self.ingest_texts([content], source=file_id, category=category)
                         total_chunks += n
                         new_manifest[file_id] = mtime
-                        logger.info(f"Ingested global file: {file}")
+                        logger.info(f"Ingested global file: {file} (Category: {category})")
                 except Exception as e:
                     logger.error(f"Failed to ingest global file {file}: {e}")
         
@@ -344,3 +350,81 @@ class GlobalRAG(ProjectRAG):
                 json.dump(new_manifest, f)
                     
         return total_chunks
+
+    def ingest_texts(self, texts: List[str], source: str = "manual", category: str = "general") -> int:
+        """Override to inject category metadata."""
+        logger.debug(f"Ingesting texts '{source}' [Category: {category}]")
+        
+        try:
+            vs = self._load_or_create()
+            splitter = RecursiveCharacterTextSplitter(
+                chunk_size=settings.rag_chunk_size,
+                chunk_overlap=settings.rag_chunk_overlap
+            )
+            
+            new_docs = []
+            for text in texts:
+                chunks = splitter.split_text(text)
+                for chunk in chunks:
+                    content_hash = hashlib.md5((chunk + source).encode()).hexdigest()
+                    doc = Document(
+                        page_content=chunk, 
+                        metadata={
+                            "source": source,
+                            "hash": content_hash,
+                            "category": category  # Added Metadata
+                        }
+                    )
+                    new_docs.append(doc)
+
+            if not new_docs: return 0
+                
+            vs.add_documents(new_docs)
+            vs.save_local(self.index_dir)
+            return len(new_docs)
+        except Exception as e:
+            logger.error(f"Failed to ingest texts: {e}", exc_info=True)
+            raise
+
+    def search(self, query: str, k: int = 4, categories: List[str] = None) -> List[Document]:
+        """Search with optional category filtering."""
+        logger.debug(f"Searching Global RAG: '{query[:30]}...' (Cats: {categories})")
+        
+        try:
+            vs = self._load_or_create()
+            
+            # Use metadata filtering if categories provided
+            filter_dict = None
+            if categories:
+                 # FAISS filter syntax depends on wrapper, usually it's strict eq. 
+                 # LangChain FAISS supports 'filter' arg as dict {field: value} or list.
+                 # Complex OR filtering might need custom fetch. 
+                 # For now, let's fetch more and filter in Python for reliability with basic FAISS.
+                 pass
+
+            fetch_k = k * 4 if categories else k * 2
+            results = vs.similarity_search(query, k=fetch_k)
+            
+            filtered = []
+            seen_hashes = set()
+            
+            for doc in results:
+                 if doc.page_content == "(empty)": continue
+                 
+                 # Category Filter
+                 if categories:
+                      doc_cat = doc.metadata.get("category", "general")
+                      if doc_cat not in categories:
+                           continue
+                 
+                 # Dedup
+                 doc_hash = doc.metadata.get("hash") or hashlib.md5(doc.page_content.encode()).hexdigest()
+                 if doc_hash not in seen_hashes:
+                      seen_hashes.add(doc_hash)
+                      filtered.append(doc)
+                      if len(filtered) >= k: break
+            
+            return filtered
+        except Exception as e:
+            logger.error(f"Failed to search Global RAG: {e}", exc_info=True)
+            raise
