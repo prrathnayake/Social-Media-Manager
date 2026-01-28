@@ -123,6 +123,7 @@ We use `pytest` for unit and integration testing.
 pytest tests/
 
 # Run specific suite
+pytest tests/test_integration_graph.py
 pytest tests/test_workflow.py
 pytest tests/test_memory_gates.py
 ```

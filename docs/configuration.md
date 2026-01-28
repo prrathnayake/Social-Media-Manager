@@ -38,9 +38,11 @@ The agent is highly configurable via environment variables (usually set in `.env
 | `RECENT_TURNS` | `12` | Size of the sliding context window (number of messages). |
 | `SUMMARY_TRIGGER_CHARS` | `12000` | When conversation exceeds this length, a summary reduces it to ~500 chars. |
 | `RAG_CHUNK_SIZE` | `1000` | Token size for document splitting. |
+| `RAG_CHUNK_OVERLAP` | `200` | Overlap between chunks to preserve context at boundaries. |
 | `MAX_TOOL_LOOPS` | `2` | Safety limit to prevent the agent getting stuck calling tools. |
 | `PRIVACY_MODE` | `true` | If true, sensitive prompts are redacted in logs. |
 | `LLM_MOCK_MODE` | `false` | If true, uses static mock responses. Set to `false` for live AI. |
+| `LOG_LLM_PAYLOADS` | `false` | If true, logs full JSON payloads of LLM requests/responses to `data/llm_gateway.log` for debugging. |
 
 ## 5. Usage Limits (Hardcoded in `app/usage.py`)
 *Note: These are currently defined in Python, not `.env`, but are key configuration points.*

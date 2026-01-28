@@ -44,10 +44,12 @@ The `tests/` directory is organized by feature area:
 
 | File | Focus Area | Key Checks |
 |------|------------|------------|
-| `test_workflow.py` | **Core Logic** | Verifies the "Traffic Light" State Machine (Collecting -> Execute). Ensures routers behave deterministically. |
-| `test_memory_gates.py` | **Memory** | Checks the `MemoryRater`'s allowlists and blocklists. Ensures "Option A" isn't saved as a fact. |
+| `test_workflow.py` | **Core Logic** | Verifies the "Traffic Light" State Machine components. |
+| `test_integration_graph.py` | **Integration** | **CRITICAL**. Simulates end-to-end conversation flows through the actual Graph nodes, ensuring all components wire together correctly. |
+| `test_controller_retry.py`  | **Controller** | Verifies the `ControlDecision` logic, including strictly typed schema validation and retry mechanisms for malformed LLM responses. |
+| `test_memory_gates.py` | **Memory** | Checks the `MemoryRater`'s allowlists and blocklists, including the strict `confidence >= 1.0` threshold. |
+| `test_tool_security.py` | **Security** | Verifies Layer 2 tool security, ensuring tools are blocked in restricted domains or modes. |
 | `test_security_critical.py` | **Security** | Verifies `safe_join` blocks path traversal (`../../`). Checks `ScopeGuardian` rejections. |
-| `test_integration_graph.py` | **Integration** | Runs a simulated end-to-end conversation through the LangGraph nodes. |
 | `test_search_providers.py` | **Tools** | Mock-tests the Tavily/SerpAPI switch logic. |
 | `test_llm_system.py` | **Model Ops** | Verifies the Tiered LLM selector (`select_model`) picks the right tier. |
 | `tests/live/` | **Live E2E** | Runs multi-turn logic scenarios (YAML based) to catch complex regression in conversational flow. |
@@ -82,4 +84,4 @@ For tests that require the full Graph (`test_integration_graph.py`), we use `lan
 
 ## 4. Continuous Integration (CI)
 *   Tests should be run before every commit.
-*   The `test_memory_gates.py` and `test_workflow.py` are **Critical Path**. If these fail, the agent is broken.
+*   The `test_integration_graph.py`, `test_memory_gates.py`, and `test_workflow.py` are **Critical Path**. If these fail, the agent is broken.

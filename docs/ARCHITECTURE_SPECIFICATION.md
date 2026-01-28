@@ -59,6 +59,8 @@ Memory is isolated per-project (`data/projects/<project_id>`) and follows a tier
 ### B. Organic Memory - `memory/core.py`
 - **Source**: Automated extraction from conversation.
 - **Validation**: The `MemoryRater` (`app/processors.py`) uses a strict validator to reject transient or low-confidence information.
+  - **Confidence Threshold**: Only classification results with `confidence >= 1.0` are accepted.
+  - **Allowlist/Blocklist**: Phrases like "Option A" or vague statements are strictly blocked.
 - **Storage**: Persistent SQLite DB.
 
 ### C. Context Assembler - `app/context.py`
@@ -83,7 +85,9 @@ To minimize LLM unpredictability, the system uses two "Hard Logic" patterns:
 ### A. Regex Overrides
 In `app/processors.py` (`ControlDecision`), we don't just ask the LLM "What should I do?". We first run the user message against a set of regex patterns:
 - If use says "Yes", "Confirm", or "Go ahead" -> Mode is forced to `EXECUTE`.
+
 - If user says "Stop", "Cancel", or "No" -> Mode is forced to `COLLECTING` (Red).
+- **Schema Enforcement**: The Controller output must include `"awaiting_user": boolean`. If `True`, the graph halts for user input. If `False`, it proceeds autonomously.
 - **Result**: Immediate, 0-latency reaction to binary user signals.
 
 ### B. Node Latching
@@ -107,7 +111,8 @@ The SMA supports multi-tenancy via a strictly partitioned file system:
 
 Prompts are stored as modular `.md` files in `prompts/`.
 - **`PromptSpec`**: Defines the "recipe" (which blocks to use, which variables are required).
-- **`PromptCompiler`**: Assembles these blocks at runtime.
+  - **Required Variables**: The system prompt (`agent.system`) now requires comprehensive context including `organic_memories`, `pinned_memories`, `verified_notes`, `recent_messages`, `prompt_state_lower`, and `creative_domain_lower` to ensure the LLM has full situational awareness.
+- **`PromptCompiler`**: Assembles these blocks at runtime, injecting default values if optional variables are missing.
 - **Separation of Concerns**: Developers can update AI instructions without touching a single line of Python code.
 
 ---
