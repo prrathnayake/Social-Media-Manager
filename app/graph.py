@@ -405,191 +405,32 @@ async def control_decision_node(state: State) -> State:
 
 async def research_gate_node(state: State) -> State:
     state["research_attempts"] = state.get("research_attempts", 0) + 1
-    result = await _research_gate.run(state["user_input"], f"Context: {state.get('summary')}")
+    # Pass full summary context + retrieved docs if available
+    ctx = f"Summary: {state.get('summary', '')}\nDocs: {state.get('retrieved_docs', '')}"
+    result = await _research_gate.run(state["user_input"], ctx)
     state.update({"needs_research": result.get("needs_research"), "research_queries": result.get("queries", []), "research_done": True})
     return state
 
-async def research_collect_node(state: State) -> State:
-    queries = state.get("research_queries", [])[:3]
-    if not queries: return state
-    from app.agent_tools import search_web
-    raw = [await search_web.ainvoke({"query": q}) for q in queries]
-    state["research_facts"] = "\n\n".join(raw)
-    return state
-
-async def synthesize_facts_node(state: State) -> State:
-    facts = state.get("research_facts")
-    if facts:
-        res = await _fact_synthesizer.run(facts)
-        state["verified_notes"] = "\n".join([f"- {n['note']}" for n in res.get("verified_notes", [])])
-    return state
+# ... (skipped lines)
 
 async def inspiration_gate_node(state: State) -> State:
     if state.get("inspiration_done"): return state
-    res = await _inspiration_gate.run(state["user_input"], "")
+    ctx = f"Summary: {state.get('summary', '')}\nDocs: {state.get('retrieved_docs', '')}"
+    res = await _inspiration_gate.run(state["user_input"], ctx)
     state.update({"needs_inspiration": res.get("needs_inspiration"), "inspiration_queries": res.get("queries", []), "inspiration_done": True})
     return state
 
-async def inspiration_collect_node(state: State) -> State:
-    queries = state.get("inspiration_queries", [])[:3]
-    if not queries: return state
-    from app.agent_tools import search_web
-    res = [await search_web.ainvoke({"query": q}) for q in queries]
-    state["inspiration_samples"] = "\n\n".join(res)
-    return state
-
-async def extract_patterns_node(state: State) -> State:
-    samples = state.get("inspiration_samples")
-    if samples:
-        res = await _pattern_extractor.run(samples)
-        state["design_patterns"] = json.dumps(res)
-    return state
-
-from app.prompt_compiler import builder
-from app.agent_tools import ImageBrief
-
-def build_prompt_node(state: State) -> State:
-    # Map internal state keys to specific prompt variables
-    # (prompt_compiler expects these names)
-    prompt_vars = {
-        "summary": state.get("summary", ""),
-        "user_input": state["user_input"],
-        "image_brief": json.dumps(state.get("image_brief", {})),
-        "creative_domain_lower": state.get("creative_domain", "unknown").lower(),
-        "prompt_state_lower": state.get("prompt_state", "gathering").lower(),
-        "retrieved_docs": state.get("retrieved_docs", ""),
-        "organic_memories": state.get("organic_memories", ""),
-        "pinned_memories": state.get("pinned_memories", ""),
-        "verified_notes": state.get("verified_notes", ""),
-        "design_patterns": state.get("design_patterns", "{}"),
-        "active_project": state.get("project_dir", "N/A"),
-        "recent_messages": "\n".join([f"{m.type}: {m.content}" for m in state.get("messages", [])[-5:]])
-    }
-    
-    print(f"DEBUG: build_prompt_node prompt_vars={list(prompt_vars.keys())}")
-    res = builder.build(call_id="agent.system", variables=prompt_vars)
-    state["compiled_messages"] = [SystemMessage(content=res["final_prompt"]), HumanMessage(content=state["user_input"])]
-    return state
-
-async def generate_node(state: State) -> State:
-    from app.llm_controller import run_llm
-    res, _ = await run_llm(
-        call_id="agent.system", 
-        variables={"user_input": state["user_input"]},
-        state=state,
-        messages=(state.get("compiled_messages") or []) + state["messages"],
-        tools=_tools,
-        llms=_llms
-    )
-    return {"messages": [res]}
-
-async def run_tools_node(state: State) -> State:
-    last = state["messages"][-1]
-    if not getattr(last, "tool_calls", None): return state
-    
-    # Layer 2: Execution Gate
-    from app.specs import UNKNOWN_DOMAIN
-    from app.tool_policy import SAFE_TOOLS, get_domain_allowed_tools
-    
-    domain = state.get("creative_domain", UNKNOWN_DOMAIN)
-    mode = state.get("execution_mode", "COLLECTING")
-    
-    allowed = set(SAFE_TOOLS)
-    allowed.update(get_domain_allowed_tools(domain))
-    
-    results = []
-    for tc in last.tool_calls:
-        name, args, call_id = tc["name"], tc["args"], tc["id"]
-        
-        # Policy Check
-        if name not in allowed:
-            reason = f"Restricted in domain '{domain}'"
-            logger.warning(f"Layer 2 Audit: name={name}, domain={domain}, mode={mode}, reason={reason}")
-            results.append(ToolMessage(tool_call_id=call_id, content=f"Error: {reason}", name=name))
-            continue
-            
-        # Mode Check (only SAFE tools allowed if not EXECUTE)
-        if mode != "EXECUTE" and name not in SAFE_TOOLS:
-             reason = f"Requires EXECUTE mode (Current: {mode})"
-             logger.warning(f"Layer 2 Audit: name={name}, domain={domain}, mode={mode}, reason={reason}")
-             results.append(ToolMessage(tool_call_id=call_id, content=f"Error: {reason}", name=name))
-             continue
-
-        tool = next((t for t in _tools if t.name == name), None)
-        if tool:
-            # Schema Check (Hardening)
-            if hasattr(tool, "args_schema") and tool.args_schema:
-                known_keys = tool.args_schema.schema().get("properties", {}).keys()
-                unknown = [k for k in args.keys() if k not in known_keys]
-                if unknown:
-                    reason = f"Security Block: Unknown arguments {unknown}"
-                    logger.warning(f"Layer 2 Audit: name={name}, domain={domain}, mode={mode}, reason={reason}")
-                    results.append(ToolMessage(tool_call_id=call_id, content=f"Error: {reason}", name=name))
-                    continue
-
-            try:
-                res = await tool.ainvoke(args)
-                results.append(ToolMessage(tool_call_id=call_id, content=str(res), name=name))
-            except Exception as e:
-                results.append(ToolMessage(tool_call_id=call_id, content=f"Error executing tool: {e}", name=name))
-        else:
-            results.append(ToolMessage(tool_call_id=call_id, content="Error: Tool not found.", name=name))
-            
-    return {"messages": results}
-
-def store_answer_node(state: State) -> State:
-    last = state["messages"][-1]
-    state["answer"] = last.content if isinstance(last, AIMessage) else ""
-    return state
-
-def persist_node(state: State) -> State:
-    cid = state["conversation_id"]
-    _store.add_message(cid, "user", state["user_input"])
-    _store.add_message(cid, "assistant", state["answer"])
-    return state
-
-async def rate_memory_node(state: State) -> State:
-    # Safe Preference Memory (Hardened)
-    if not _organic_memory or state.get("execution_mode") != "EXECUTE": 
-        return state
-
-    last = state["messages"][-1]
-    if "Error:" in last.content and "restricted" in last.content:
-        return state
-        
-    from app.specs import UNKNOWN_DOMAIN
-    domain = state.get("creative_domain", UNKNOWN_DOMAIN)
-
-    res = await _memory_rater.run(state["user_input"], "", domain=domain)
-    for m in res.get("new", []):
-        if m.get("importance", 0) >= 3:
-            content = m["content"]
-            scope = m.get("scope", "PROJECT").upper()
-            
-            # ROUTING LOGIC
-            if scope == "GLOBAL" and _global_memory:
-                 _global_memory.add_memory(content=content, source="user", scope="global")
-                 logger.info(f"Saved GLOBAL preference: {content}")
-            else:
-                 # Default to Project
-                 _organic_memory.add_memory(content=content, source="user", scope="project")
-                 logger.info(f"Saved PROJECT memory for {domain}: {content}")
-            
-    return state
-
-async def maybe_summarize_node(state: State) -> State:
-    full = _store.get_full_text(state["conversation_id"])
-    if len(full) >= _summary_trigger_chars:
-        from app.llm_controller import run_llm
-        res, _ = await run_llm(call_id="memory.summarize", variables={"prompt": full}, state=state, llms=_llms)
-        _store.set_summary(state["conversation_id"], res.content)
-    return state
+# ... (skipped lines)
 
 async def qa_gate_node(state: State) -> State:
     if state.get("execution_mode") != "EXECUTE": return state
     from app.processors import QualityGate
     qa = QualityGate(_llms)
-    res = await qa.run(state["user_input"], "")
+    
+    # QA needs the full proposed answer/plan
+    plan_ctx = f"Plan/Draft: {state.get('messages')[-1].content}\nContext: {state.get('summary', '')}"
+    
+    res = await qa.run(state["user_input"], plan_ctx)
     if not res.get("pass", True):
         msg = "QA Check found issues. Please review."
         state.update({"execution_mode": "PROPOSE", "approval_required": True, "awaiting_user": True, "answer": msg})

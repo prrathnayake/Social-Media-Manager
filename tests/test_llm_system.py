@@ -14,7 +14,7 @@ def mock_registry():
         memory_policy="strict",
         memory_domains=["style"], # Only style tags, not NanoBanana
         model_role="main",
-        defaults={"organic_memories": "", "pinned_memories": ""}
+        defaults={"organic_memories": "", "pinned_memories": "", "global_instructions": "None"}
     )
     builder.registry.register(spec)
     return builder.registry

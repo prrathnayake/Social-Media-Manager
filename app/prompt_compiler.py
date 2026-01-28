@@ -68,6 +68,7 @@ class PromptRegistry:
             call_id="controller",
             blocks=["default/controller.md"], # In prompts/default/controller.md
             required_vars=["execution_mode", "user_message"],
+            defaults={"missing_fields": "None"},
             context_policy=ContextPolicy.standard_chat(), # Needs recent turns
             model_role="utility"
         ))
@@ -86,13 +87,15 @@ class PromptRegistry:
             call_id="hooks.generate",
             blocks=[
                 "shared/system_base.md",
-                "shared/memory_user.md", 
-                "shared/global_constraints.md",
-                "components/hook.md", 
-                "shared/output_format.md",
-                "shared/quality_bar.md"
+                "components/hook.md"
             ],
-            required_vars=["topic", "audience", "goal"],
+            required_vars=["topic", "audience"],
+            defaults={
+                "global_instructions": "None",
+                "format": "Text",
+                "goal": "Viral Engagement",
+                "count": "5"
+            },
             model_role="main"
         ))
 
@@ -101,7 +104,7 @@ class PromptRegistry:
             call_id="pipeline.research_gate",
             blocks=["default/pipeline/gates.research.md"],
             required_vars=["user_input", "context"],
-            context_policy=ContextPolicy.minimal(), # Just user input + explicit context passed in var
+            context_policy=ContextPolicy.minimal(), 
             model_role="utility"
         ))
 
@@ -138,7 +141,7 @@ class PromptRegistry:
             call_id="tool.vision.analyze",
             blocks=["tools/vision_analyze.md"],
             required_vars=["image_description", "instruction"],
-            context_policy=ContextPolicy.minimal(),  # No memory, no RAG
+            context_policy=ContextPolicy.minimal(),  
             model_role="utility"
         ))
         
@@ -146,8 +149,15 @@ class PromptRegistry:
             call_id="tool.image_builder",
             blocks=["tools/image_prompt.md"],
             required_vars=["subject", "action", "scene", "style", "aspect_ratio"],
-            optional_vars=["global_instructions", "camera", "lighting", "must_keep", "must_avoid"],
-            context_policy=ContextPolicy(include_rag=True), # Enable RAG for global knowledge instructions
+            optional_vars=["camera", "lighting", "must_keep", "must_avoid"],
+            defaults={
+                "global_instructions": "None",
+                "camera": "Standard", 
+                "lighting": "Natural",
+                "must_keep": "None", 
+                "must_avoid": "None"
+            },
+            context_policy=ContextPolicy(include_rag=True), 
             model_role="content_gen" 
         ))
         
@@ -155,7 +165,7 @@ class PromptRegistry:
             call_id="tool.search.summarize",
             blocks=["tools/search_summarize.md"],
             required_vars=["search_results", "query"],
-            context_policy=ContextPolicy.minimal(),  # No memory, no RAG
+            context_policy=ContextPolicy.minimal(),  
             model_role="utility"
         ))
 
