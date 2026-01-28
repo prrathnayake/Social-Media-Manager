@@ -354,24 +354,12 @@ class KnowledgeRouter(BaseProcessor):
                 
             rules_context.append(entry)
 
-        system_prompt = (
-            "You are a Knowledge Governance Librarian. Your goal is to select the exact right knowledge folders for the user's request, respecting all governance rules.\n\n"
-            "AVAILABLE KNOWLEDGE SETS:\n"
-            f"{chr(10).join(rules_context)}\n\n"
-            "INSTRUCTIONS:\n"
-            "1. Analyze the user request against the TRIGGERS and FORBIDDEN rules.\n"
-            "2. Select ONLY folders where triggers match and context is NOT forbidden.\n"
-            "3. Provide specific reasoning for each selection.\n"
-            "4. Return a JSON object with 'relevant_categories' (list) and 'reasoning' (string).\n"
-            "Example: {\"relevant_categories\": [\"ad_compliance\"], \"reasoning\": \"User mentions Facebook Ads...\"}"
-        )
-        
         try:
             response_msg, _ = await run_llm(
-                call_id="knowledge.route",
+                call_id="system.knowledge_router",
                 variables={
                     "user_input": user_input,
-                    "system_prompt": system_prompt
+                    "rules_context": "\n".join(rules_context)
                 },
                 llms=self.llms,
                 response_format={"type": "json_object"}
@@ -546,7 +534,7 @@ class ControlDecision(BaseProcessor):
                      run_vars["user_message"] = user_msg + strict_instruction
 
                 response_msg, meta = await run_llm(
-                    call_id="control_decision", # Ensure accurate call_id
+                    call_id="controller", # Ensure accurate call_id
                     variables=run_vars,
                     llms=self.llms
                 )

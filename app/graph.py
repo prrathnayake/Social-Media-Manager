@@ -240,9 +240,12 @@ def gather_context_node(state: State) -> State:
         knowledge_txt = ""
         if _global_rag and selected_categories:
              try:
-                 k_docs = _global_rag.search(state["user_input"], k=3, categories=selected_categories)
+                 # Fetch top 5 (User Rule: 2-5 chunks max)
+                 k_docs = _global_rag.search(state["user_input"], k=5, categories=selected_categories)
                  if k_docs:
-                     knowledge_txt = "KNOWLEDGE GUIDELINES:\n" + "\n\n".join([d.page_content for d in k_docs])
+                     # User Rule: Inject as bullet rules (not long paragraphs)
+                     formatted_bullets = "\n".join([f"- {d.page_content.strip()}" for d in k_docs])
+                     knowledge_txt = f"KNOWLEDGE GUIDELINES:\n{formatted_bullets}"
              except Exception as e:
                  logger.warning(f"Global RAG search failed: {e}")
 

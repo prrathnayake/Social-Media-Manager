@@ -199,6 +199,14 @@ class PromptRegistry:
             model_role="utility"
         ))
 
+        self.register(PromptSpec(
+            call_id="system.knowledge_router",
+            blocks=["system/knowledge_router.md"],
+            required_vars=["user_input", "rules_context"],
+            context_policy=ContextPolicy.minimal(),
+            model_role="utility"
+        ))
+
         # --- MAIN AGENT SYSTEM PROMPT ---
         self.register(PromptSpec(
             call_id="agent.system",
