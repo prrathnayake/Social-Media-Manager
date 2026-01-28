@@ -49,9 +49,6 @@ data/
 *_faiss/
 assets/
 
-# Knowledge files (user RAG data)
-knowledge/
-
 # Chat history (user conversations)
 chats/
 
