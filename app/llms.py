@@ -1,16 +1,11 @@
 from dataclasses import dataclass
-from enum import Enum
 from typing import Dict, Any, Optional
 from langchain_openai import ChatOpenAI
-from app.config import Settings
+from app.config import settings, Settings
 from app.logger import get_logger
+from app.model_policy import ModelPolicy, LLMTier
 
 logger = get_logger()
-
-class LLMTier(Enum):
-    T0 = "t0" # Fast/Cheap (Routing, JSON control)
-    T1 = "t1" # Mid (Synthesis, Planning)
-    T2 = "t2" # High (Reasoning, Creative)
 
 @dataclass(frozen=True)
 class LLMs:
@@ -18,25 +13,20 @@ class LLMs:
     Immutable container for the various LLM tiers.
     
     Attributes:
-        t0: Fast/Cheap model (e.g. gpt-4o-mini).
-        t1: Mid-range model (e.g. gpt-4o).
-        t2: High-end model (e.g. gpt-4o / o1).
-        
-        Legacy aliases for backward compatibility:
-        utility -> t0
-        chat -> t1
+        t0: Fast/Cheap model (gpt-4o-mini).
+        t1: Mid-range model (gpt-4o).
+        t2: High-end model (strong_model / o1).
     """
-    t0: Any # ChatOpenAI or GuardedChatOpenAI
+    t0: Any # GuardedChatOpenAI
     t1: Any
     t2: Any
     
     @property
-    def utility(self) -> ChatOpenAI:
-        return self.t0
-        
+    def utility(self) -> Any: return self.t0
     @property
-    def chat(self) -> ChatOpenAI:
-        return self.t1
+    def chat(self) -> Any: return self.t1
+    @property
+    def strong(self) -> Any: return self.t2
 
 from app.llm_monitor import LLMMonitorCallback
 from app.policy.guard import PolicyGuard
@@ -48,55 +38,35 @@ class GuardedChatOpenAI:
         self.llm = llm
 
     def invoke(self, input: Any, config: Optional[Dict] = None, **kwargs: Any) -> Any:
-        # 1. Sanitize Input
-        messages = input if isinstance(input, list) else [HumanMessage(content=str(input))]
-        sanitized_messages = []
-        for m in messages:
-            if isinstance(m.content, str):
-                safe_text, report = PolicyGuard.sanitize(m.content)
-                sanitized_messages.append(type(m)(content=safe_text))
-            else:
-                sanitized_messages.append(m)
-                
-        # 2. Invoke Real LLM
-        response = self.llm.invoke(sanitized_messages, config, **kwargs)
-        
-        # 3. Filter Output
-        if isinstance(response, AIMessage) and isinstance(response.content, str):
-            safe_content, blocked = PolicyGuard.filter_output(response.content)
-            response.content = safe_content
-            
-        return response
+        messages = self._sanitize_input(input)
+        response = self.llm.invoke(messages, config, **kwargs)
+        return self._sanitize_output(response)
 
     async def ainvoke(self, input: Any, config: Optional[Dict] = None, **kwargs: Any) -> Any:
-        # 1. Sanitize Input
-        messages = input if isinstance(input, list) else [HumanMessage(content=str(input))]
-        sanitized_messages = []
-        for m in messages:
-            if isinstance(m.content, str):
-                safe_text, report = PolicyGuard.sanitize(m.content)
-                sanitized_messages.append(type(m)(content=safe_text))
-            else:
-                sanitized_messages.append(m)
-                
-        # 2. Invoke Real LLM (Async)
-        response = await self.llm.ainvoke(sanitized_messages, config, **kwargs)
+        messages = self._sanitize_input(input)
+        response = await self.llm.ainvoke(messages, config, **kwargs)
+        return self._sanitize_output(response)
         
-        # 3. Filter Output
-        if isinstance(response, AIMessage) and isinstance(response.content, str):
-            safe_content, blocked = PolicyGuard.filter_output(response.content)
-            response.content = safe_content
-            
-        return response
-        
-    def bind_tools(self, tools: list) -> 'GuardedChatOpenAI':
-        """Enable tool binding by delegating to internal LLM, then re-wrapping."""
-        # bind_tools returns a Runnable, not strict ChatOpenAI. 
-        # We need to wrap that runnable too?
-        # Or we rely on the fact that bind_tools returns a `RunnableBinding`.
-        # We can just return a wrapped runnable.
+    def bind_tools(self, tools: list) -> 'GuardedRunnable':
         bound = self.llm.bind_tools(tools)
         return GuardedRunnable(bound)
+
+    def _sanitize_input(self, input: Any) -> list:
+        messages = input if isinstance(input, list) else [HumanMessage(content=str(input))]
+        sanitized = []
+        for m in messages:
+            if isinstance(m.content, str):
+                safe, _ = PolicyGuard.sanitize(m.content)
+                sanitized.append(type(m)(content=safe))
+            else:
+                sanitized.append(m)
+        return sanitized
+
+    def _sanitize_output(self, response: Any) -> Any:
+        if isinstance(response, AIMessage) and isinstance(response.content, str):
+            safe, _ = PolicyGuard.filter_output(response.content)
+            response.content = safe
+        return response
 
 class GuardedRunnable:
     """Wrapper for RunnableBinding result of bind_tools."""
@@ -104,50 +74,47 @@ class GuardedRunnable:
         self.runnable = runnable
         
     def invoke(self, input: Any, config: Optional[Dict] = None, **kwargs: Any) -> Any:
+        # Re-use logic if possible, or duplicate for now
+        # Ideally mixin, but simple duplication is safer for this refactor
         messages = input if isinstance(input, list) else [HumanMessage(content=str(input))]
-        sanitized_messages = []
+        sanitized = []
         for m in messages:
             if isinstance(m.content, str):
-                safe_text, report = PolicyGuard.sanitize(m.content)
-                sanitized_messages.append(type(m)(content=safe_text))
+                safe, _ = PolicyGuard.sanitize(m.content)
+                sanitized.append(type(m)(content=safe))
             else:
-                sanitized_messages.append(m)
+                sanitized.append(m)
                 
-        response = self.runnable.invoke(sanitized_messages, config, **kwargs)
+        response = self.runnable.invoke(sanitized, config, **kwargs)
         
         if isinstance(response, AIMessage) and isinstance(response.content, str):
-            safe_content, blocked = PolicyGuard.filter_output(response.content)
-            response.content = safe_content
-            
+            safe, _ = PolicyGuard.filter_output(response.content)
+            response.content = safe
         return response
 
     async def ainvoke(self, input: Any, config: Optional[Dict] = None, **kwargs: Any) -> Any:
         messages = input if isinstance(input, list) else [HumanMessage(content=str(input))]
-        sanitized_messages = []
+        sanitized = []
         for m in messages:
             if isinstance(m.content, str):
-                safe_text, report = PolicyGuard.sanitize(m.content)
-                sanitized_messages.append(type(m)(content=safe_text))
+                safe, _ = PolicyGuard.sanitize(m.content)
+                sanitized.append(type(m)(content=safe))
             else:
-                sanitized_messages.append(m)
+                sanitized.append(m)
                 
-        response = await self.runnable.ainvoke(sanitized_messages, config, **kwargs)
+        response = await self.runnable.ainvoke(sanitized, config, **kwargs)
         
         if isinstance(response, AIMessage) and isinstance(response.content, str):
-            safe_content, blocked = PolicyGuard.filter_output(response.content)
-            response.content = safe_content
-            
+            safe, _ = PolicyGuard.filter_output(response.content)
+            response.content = safe
         return response
 
 def build_llms(settings: Settings) -> LLMs:
-    """
-    Construct and return the configured LLM set.
-    """
-    logger.debug(f"Initializing LLMs. Main: {settings.model}, Utility: {settings.utility_model}")
+    """Construct and return the configured LLM set."""
+    logger.debug(f"Initializing LLMs. T0: {settings.utility_model}, T1: {settings.model}, T2: {settings.strong_model}")
     
     callbacks = [LLMMonitorCallback()]
     
-    # helper
     def create_guarded_llm(model, temp):
         base = ChatOpenAI(
             api_key=settings.openai_api_key,
@@ -164,52 +131,59 @@ def build_llms(settings: Settings) -> LLMs:
     # T1: Standard / Chat
     t1 = create_guarded_llm(settings.model, settings.chat_temperature)
     
-    # T2: High / Reasoning
-    t2 = create_guarded_llm(settings.model, 0.7)
+    # T2: High / Reasoning (Strong Model)
+    t2 = create_guarded_llm(settings.strong_model, 0.7)
     
     return LLMs(t0=t0, t1=t1, t2=t2)
 
-def select_model(node_name: str, packet: Dict[str, Any], llms: LLMs) -> ChatOpenAI:
+class ModelRouter:
     """
-    Select the appropriate model tier based on node and context risk.
+    Stateful router for resolving Call ID -> Model Instance.
+    Handles Budgeting and Fallbacks.
     """
-    tier = LLMTier.T0
-    
-    # Base Mapping
-    if node_name == "control_decision":
-        tier = LLMTier.T0
-    elif node_name == "research_gate":
-        tier = LLMTier.T0
-    elif node_name == "synthesize":
-        tier = LLMTier.T1
-    elif node_name == "qa_gate":
-        tier = LLMTier.T0 
-    elif node_name == "build_prompt":
-        tier = LLMTier.T2
-    elif node_name == "generate":
-        tier = LLMTier.T1
-    elif node_name == "run_tools":
-        tier = LLMTier.T1 
-    elif node_name == "agent.system":
-        tier = LLMTier.T1
-    elif node_name == "rate_memory":
-        tier = LLMTier.T0
+    def __init__(self, llms: LLMs):
+        self.llms = llms
+        self.strong_calls_this_turn = 0
+        self.strong_tokens_this_turn = 0
         
-    # Escalation Policy matches
-    # user asks for legal/medical/finance claims (keyword check)
-    risky_keywords = ["legal", "medical", "financial", "advice", "contract", "diagnosis"]
-    user_msg = str(packet.get("user_message", "")).lower()
-    is_risky = any(k in user_msg for k in risky_keywords)
-    
-    # Controller validator failed previously?
-    # Context usually doesn't have history of validation failures passed in explicitly in simple packet
-    # unless we check 'last_controller_decision' metadata if present in packet.
-    
-    if is_risky:
-        if tier == LLMTier.T0: tier = LLMTier.T1
-        elif tier == LLMTier.T1: tier = LLMTier.T2
+    def reset_turn(self):
+        self.strong_calls_this_turn = 0
+        self.strong_tokens_this_turn = 0
         
-    # Return instance
-    if tier == LLMTier.T2: return llms.t2
-    if tier == LLMTier.T1: return llms.t1
-    return llms.t0
+    def select_model(self, call_id: str, packet: Dict[str, Any] = None) -> Any:
+        """
+        Select best model based on Policy & Budget.
+        """
+        tier = ModelPolicy.get_tier(call_id)
+        
+        # Budget Enforcer for T2
+        if tier == LLMTier.T2:
+            safe = ModelPolicy.check_strong_budget(self.strong_calls_this_turn, self.strong_tokens_this_turn)
+            if not safe:
+                logger.warning(f"Budget Exceeded for Strong Model ({call_id}). Downgrading to T1.")
+                tier = LLMTier.T1
+            else:
+                self.strong_calls_this_turn += 1
+                # Token counting is approx here, real counting happens in monitor
+                # We assume 1k tokens per call for budget estimation
+                self.strong_tokens_this_turn += 1000
+        
+        # Escalation Logic (Risky Content)
+        if packet:
+            risky_keywords = ["legal", "medical", "financial", "advice", "contract"]
+            user_msg = str(packet.get("user_message", "")).lower()
+            if any(k in user_msg for k in risky_keywords):
+                if tier == LLMTier.T0: tier = LLMTier.T1
+                elif tier == LLMTier.T1: tier = LLMTier.T2
+        
+        if tier == LLMTier.T2: return self.llms.t2
+        if tier == LLMTier.T0: return self.llms.t0
+        return self.llms.t1
+
+# Legacy global accessor - to be deprecated or wrapped
+def select_model(node_name: str, packet: Dict[str, Any], llms: LLMs) -> Any:
+    """Deprecating: Use ModelRouter instead."""
+    # Quick shim for existing calls if any
+    router = ModelRouter(llms)
+    return router.select_model(node_name, packet)
+

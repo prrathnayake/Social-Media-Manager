@@ -46,6 +46,14 @@ class Settings(BaseModel):
     llm_mock_mode: bool = os.getenv("LLM_MOCK_MODE", "false").lower() == "true"
     log_llm_payloads: bool = os.getenv("LOG_LLM_PAYLOADS", "false").lower() == "true"
     
+    # Model Tier Configuration
+    strong_model: str = os.getenv("OPENAI_STRONG_MODEL", "gpt-4o") # T2: Strategy/Reasoning
+    
+    # Budgets & Limits
+    max_strong_calls_per_turn: int = int(os.getenv("MAX_STRONG_CALLS", "1"))
+    max_strong_tokens_per_turn: int = int(os.getenv("MAX_STRONG_TOKENS", "10000"))
+    enable_t0_cache: bool = os.getenv("ENABLE_T0_CACHE", "true").lower() == "true"
+    
     # Tool settings
     max_tool_loops: int = int(os.getenv("MAX_TOOL_LOOPS", "2"))
     privacy_mode: bool = os.getenv("PRIVACY_MODE", "true").lower() == "true"
