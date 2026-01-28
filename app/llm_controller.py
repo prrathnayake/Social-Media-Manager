@@ -193,9 +193,11 @@ async def run_llm(
         }
         logger.info(f"LLM_GATEWAY_TRACE: {json.dumps(log_data)}")
 
-        # Invoke real model
+        # Invoke real model with Resilience
+        from app.utils.resilience import safe_llm_invoke
+        
         input_msgs = messages if messages else [SystemMessage(content=prompt_text)]
-        response_msg = await executable.ainvoke(input_msgs)
+        response_msg = await safe_llm_invoke(executable, input_msgs)
     
     # 4. Guardrails (No-Clarify)
     NO_CLARIFY_TARGETS = ["agent.system", "hooks.generate"]

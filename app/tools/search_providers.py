@@ -24,12 +24,16 @@ class TavilyProvider(SearchProvider):
             raise ValueError("TAVILY_API_KEY not configured")
             
         from langchain_community.tools.tavily_search import TavilySearchResults
+        from app.utils.resilience import async_retry_external
+        
         tool = TavilySearchResults(
             max_results=max_results,
             tavily_api_key=settings.tavily_api_key
         )
         
-        raw_res = await tool.ainvoke({"query": query})
+        async for attempt in async_retry_external:
+            with attempt:
+                raw_res = await tool.ainvoke({"query": query})
         
         # Handle string return (error or raw json)
         if isinstance(raw_res, str):
@@ -62,24 +66,27 @@ class SerpAPIProvider(SearchProvider):
         }
         
         try:
-            # We use direct requests to avoid extra dependencies if possible, 
-            # or langchain_community.utilities.SerpAPIWrapper if preferred.
-            # Direct is lightweight.
-            resp = requests.get("https://serpapi.com/search", params=params)
-            resp.raise_for_status()
-            data = resp.json()
+             from app.utils.resilience import async_retry_external
+             async for attempt in async_retry_external:
+                with attempt:
+                    # We use direct requests to avoid extra dependencies if possible, 
+                    # or langchain_community.utilities.SerpAPIWrapper if preferred.
+                    # Direct is lightweight.
+                    resp = requests.get("https://serpapi.com/search", params=params)
+                    resp.raise_for_status()
+                    data = resp.json()
             
-            results = []
-            # Organic results
-            organic = data.get("organic_results", [])
-            for res in organic:
+             results = []
+             # Organic results
+             organic = data.get("organic_results", [])
+             for res in organic:
                 snippet = res.get("snippet", res.get("title", ""))
                 link = res.get("link", "")
                 results.append({"content": snippet, "url": link})
                 
-            return results[:max_results]
+             return results[:max_results]
         except Exception as e:
-            logger.error(f"SerpAPI failed: {e}")
+            logger.error(f"SerpAPI failed after retries: {e}")
             raise e
 
 class OpenAIDeepResearchProvider(SearchProvider):

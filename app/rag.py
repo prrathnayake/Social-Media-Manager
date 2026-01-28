@@ -78,10 +78,14 @@ class ProjectRAG:
             try:
                 # Use separate embedding model from config (runtime resolution)
                 from app.config import settings
-                self._embeddings = OpenAIEmbeddings(
+                from app.utils.resilience import ResilientEmbeddings
+                
+                base_embeddings = OpenAIEmbeddings(
                     api_key=self.openai_api_key,
                     model=settings.embedding_model
                 )
+                self._embeddings = ResilientEmbeddings(base_embeddings)
+                
                 logger.debug(f"OpenAI embeddings initialized (model={settings.embedding_model})")
             except Exception as e:
                 logger.error(f"Failed to initialize embeddings: {e}", exc_info=True)
