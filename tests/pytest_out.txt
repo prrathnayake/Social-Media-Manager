@@ -1,0 +1,182 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.13.7, pytest-9.0.2, pluggy-1.6.0
+rootdir: C:\Users\pasan\OneDrive\Desktop\Social-Media-Manager
+configfile: pytest.ini
+plugins: anyio-4.12.0, langsmith-0.5.1, asyncio-1.3.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 179 items
+
+tests\test_asset_log.py ...                                              [  1%]
+tests\test_audit_logging.py ..                                           [  2%]
+tests\test_auth_strict.py ....                                           [  5%]
+tests\test_auth_system.py ....                                           [  7%]
+tests\test_auth_usage.py .                                               [  7%]
+tests\test_calculator.py .....                                           [ 10%]
+tests\test_cli_fuzzy.py ...                                              [ 12%]
+tests\test_confidence_control.py ...                                     [ 13%]
+tests\test_content_generator.py .                                        [ 14%]
+tests\test_context_assembly.py ...                                       [ 16%]
+tests\test_controller.py ....                                            [ 18%]
+tests\test_controller_retry.py ....                                      [ 20%]
+tests\test_controller_robustness.py ...                                  [ 22%]
+tests\test_conversation_continuity.py .....                              [ 25%]
+tests\test_credit_system.py ...                                          [ 26%]
+tests\test_domain_collisions.py ..                                       [ 27%]
+tests\test_domain_hardening.py .....                                     [ 30%]
+tests\test_e2e_node_order.py ..                                          [ 31%]
+tests\test_encryption.py ....                                            [ 34%]
+tests\test_error_recovery.py .........                                   [ 39%]
+tests\test_fixes.py ..                                                   [ 40%]
+tests\test_fixes_regression.py ....                                      [ 42%]
+tests\test_global_knowledge.py .F                                        [ 43%]
+tests\test_image_optimization.py F                                       [ 44%]
+tests\test_integration_graph.py ..                                       [ 45%]
+tests\test_integration_scope.py ss                                       [ 46%]
+tests\test_intent_refinement.py ..                                       [ 47%]
+tests\test_knowledge_expansion.py F                                      [ 48%]
+tests\test_knowledge_governance.py .                                     [ 48%]
+tests\test_knowledge_promotion.py ..                                     [ 49%]
+tests\test_llm_system.py ....                                            [ 51%]
+tests\test_memory_archival.py .                                          [ 52%]
+tests\test_memory_dual_layer.py ..                                       [ 53%]
+tests\test_memory_gates.py .....                                         [ 56%]
+tests\test_memory_management.py .....                                    [ 59%]
+tests\test_no_direct_llm_calls.py ...                                    [ 60%]
+tests\test_organic_memory_live.py ...                                    [ 62%]
+tests\test_patch_order.py ..                                             [ 63%]
+tests\test_policy.py .....                                               [ 66%]
+tests\test_policy_coverage.py ......                                     [ 69%]
+tests\test_preference_memory.py ..                                       [ 70%]
+tests\test_prompt_clarity.py .....                                       [ 73%]
+tests\test_prompt_compiler.py ....                                       [ 75%]
+tests\test_reasoning.py ....                                             [ 78%]
+tests\test_refinements.py .                                              [ 78%]
+tests\test_router_hardening.py ..                                        [ 79%]
+tests\test_routing_logic.py ..                                           [ 81%]
+tests\test_scope_guard.py ...                                            [ 82%]
+tests\test_search_providers.py ...                                       [ 84%]
+tests\test_security_critical.py ss....                                   [ 87%]
+tests\test_streamline.py s                                               [ 88%]
+tests\test_tool_gateway.py ....                                          [ 90%]
+tests\test_tool_reliability.py .......                                   [ 94%]
+tests\test_tool_security.py ..                                           [ 95%]
+tests\test_trace_audit.py ...                                            [ 97%]
+tests\test_usage_manual.py .                                             [ 97%]
+tests\test_workflow.py ....                                              [100%]
+
+================================== FAILURES ===================================
+____________________________ test_knowledge_router ____________________________
+
+setup_teardown = None
+
+    @pytest.mark.asyncio
+    async def test_knowledge_router(setup_teardown):
+        # 1. Setup Router
+        mock_llm = MagicMock()
+        # Mock return: JSON string for relevant category
+        mock_llm.ainvoke = AsyncMock(return_value=MagicMock(content='{"relevant_categories": ["nano_banana_prompting"]}'))
+    
+        router = KnowledgeRouter(mock_llm)
+    
+        # 2. Check available categories
+        cats = router.get_available_categories()
+        assert "nano_banana_prompting" in cats
+    
+        # 3. Validation
+        # We mock run_llm inside processor, but here we passed mock_llm client.
+        # The processor uses `run_llm` function which uses `llms` dict.
+        # We need to patch `app.processors.run_llm`.
+    
+>       with pytest.patch("app.processors.run_llm") as mock_run:
+             ^^^^^^^^^^^^
+E       AttributeError: module 'pytest' has no attribute 'patch'
+
+tests\test_global_knowledge.py:74: AttributeError
+_______________________ test_image_intent_router_logic ________________________
+
+setup_teardown = None
+
+    @pytest.mark.asyncio
+    async def test_image_intent_router_logic(setup_teardown):
+        """Verify that 'generate image' triggers selecting 'nano_banana_prompting'."""
+    
+        # Mock LLM response to simulate the NEW system prompt logic
+        mock_llm = MagicMock()
+        mock_llm.ainvoke = AsyncMock(return_value=MagicMock(content='{"relevant_categories": ["nano_banana_prompting"]}'))
+    
+        router = KnowledgeRouter(mock_llm)
+    
+        # Verify categories exist
+        cats = router.get_available_categories()
+        assert "nano_banana_prompting" in cats
+    
+        # Verify run
+        with patch("app.processors.run_llm") as mock_run:
+            mock_run.return_value = (MagicMock(content='{"relevant_categories": ["nano_banana_prompting"]}'), {})
+    
+            user_input = "Generate an image of a cat"
+            res = await router.run(user_input)
+    
+            assert "nano_banana_prompting" in res
+    
+            # Verify the system prompt passed to LLM contains our new instruction
+            call_args = mock_run.call_args
+            # variables is in kwargs
+            system_prompt_used = call_args[1]['variables']['system_prompt']
+>           assert "If the user wants to GENERATE IMAGES" in system_prompt_used
+E           assert 'If the user wants to GENERATE IMAGES' in 'You are a Knowledge Governance Librarian. Your goal is to select the exact right knowledge folders for the user\'s re...asoning\' (string).\nExample: {"relevant_categories": ["ad_compliance"], "reasoning": "User mentions Facebook Ads..."}'
+
+tests\test_image_optimization.py:58: AssertionError
+_____________________ test_expanded_categories_detection ______________________
+
+    @pytest.mark.asyncio
+    async def test_expanded_categories_detection():
+        # Setup: Assume real folders exist (integration test) OR mock os.listdir
+        # Since we actually created them, let's test the real directory scanning logic
+    
+        # We must mock the LLM part, but rely on the actual filesystem for categories
+        mock_llm = MagicMock()
+        # Mock LLM response to pick 'ad_compliance'
+        mock_llm.ainvoke = AsyncMock(return_value=MagicMock(content='{"relevant_categories": ["ad_compliance"]}'))
+    
+        router = KnowledgeRouter(mock_llm)
+    
+        # 1. Check if new folders are detected
+        cats = router.get_available_categories()
+        print(f"Detected Categories: {cats}")
+    
+>       assert "branding_essentials" in cats
+E       AssertionError: assert 'branding_essentials' in []
+
+tests\test_knowledge_expansion.py:23: AssertionError
+---------------------------- Captured stdout call -----------------------------
+Detected Categories: []
+============================== warnings summary ===============================
+tests/test_credit_system.py: 1 warning
+tests/test_integration_graph.py: 5 warnings
+tests/test_knowledge_promotion.py: 2 warnings
+tests/test_preference_memory.py: 2 warnings
+tests/test_tool_gateway.py: 3 warnings
+tests/test_usage_manual.py: 2 warnings
+  C:\Users\pasan\OneDrive\Desktop\Social-Media-Manager\app\usage.py:121: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    conn.execute("""
+
+tests/test_integration_graph.py::TestGraphIntegration::test_tool_loop_execution
+  C:\Users\pasan\OneDrive\Desktop\Social-Media-Manager\app\graph.py:522: PydanticDeprecatedSince20: The `schema` method is deprecated; use `model_json_schema` instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.12/migration/
+    known_keys = tool.args_schema.schema().get("properties", {}).keys()
+
+tests/test_memory_management.py::TestMemoryManagement::test_not_hallucinating_forgotten_memories
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+tests/test_memory_management.py::TestMemoryManagement::test_not_hallucinating_forgotten_memories
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+tests/test_memory_management.py::TestMemoryManagement::test_not_hallucinating_forgotten_memories
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_global_knowledge.py::test_knowledge_router - AttributeError...
+FAILED tests/test_image_optimization.py::test_image_intent_router_logic - ass...
+FAILED tests/test_knowledge_expansion.py::test_expanded_categories_detection
+=========== 3 failed, 171 passed, 5 skipped, 19 warnings in 17.26s ============

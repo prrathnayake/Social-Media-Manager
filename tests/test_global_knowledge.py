@@ -4,7 +4,7 @@ import shutil
 import asyncio
 from app.rag import GlobalRAG
 from app.processors import KnowledgeRouter
-from unittest.mock import MagicMock, AsyncMock
+from unittest.mock import MagicMock, AsyncMock, patch
 
 # Test Setup
 TEST_KNOWLEDGE_DIR = "tests/data/knowledge_test"
@@ -71,13 +71,13 @@ async def test_knowledge_router(setup_teardown):
     # The processor uses `run_llm` function which uses `llms` dict.
     # We need to patch `app.processors.run_llm`.
     
-    with pytest.patch("app.processors.run_llm") as mock_run:
+    with patch("app.processors.run_llm") as mock_run:
         mock_run.return_value = (MagicMock(content='{"relevant_categories": ["nano_banana_prompting"]}'), {})
         
         selected = await router.run("How do I prompt Nano Banana?")
         assert "nano_banana_prompting" in selected
         
-    with pytest.patch("app.processors.run_llm") as mock_run:
+    with patch("app.processors.run_llm") as mock_run:
         mock_run.return_value = (MagicMock(content='{"relevant_categories": ["invalid_cat"]}'), {})
         
         selected = await router.run("Random query")

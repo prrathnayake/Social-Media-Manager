@@ -14,11 +14,16 @@ async def test_expanded_categories_detection():
     # Mock LLM response to pick 'ad_compliance'
     mock_llm.ainvoke = AsyncMock(return_value=MagicMock(content='{"relevant_categories": ["ad_compliance"]}'))
     
+    # Force absolute path to knowledge dir
+    import app.config
+    import os
+    app.config.settings.knowledge_dir = os.path.abspath("knowledge")
+    
     router = KnowledgeRouter(mock_llm)
     
     # 1. Check if new folders are detected
     cats = router.get_available_categories()
-    print(f"Detected Categories: {cats}")
+    print(f"Detected Categories: {cats} in {app.config.settings.knowledge_dir}")
     
     assert "branding_essentials" in cats
     assert "ad_compliance" in cats

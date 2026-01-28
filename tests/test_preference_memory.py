@@ -23,8 +23,8 @@ class MockWrapper:
 class MockMemoryStore:
     def __init__(self):
         self.memories = []
-    def add_memory(self, content, source):
-        self.memories.append({"content": content, "source": source})
+    def add_memory(self, content, source, scope="project", **kwargs):
+        self.memories.append({"content": content, "source": source, "scope": scope})
 
 @pytest.mark.asyncio
 async def test_memory_rater_domain_allowlist():

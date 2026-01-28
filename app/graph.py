@@ -117,168 +117,7 @@ _knowledge_router = None # NEW
 
 # ...
 
-def gather_context_node(state: State) -> State:
-    emit("retrieve", "Gathering process context...")
-    
-    # 0. Route Global Knowledge
-    # Note: Using asyncio run in thread if needed, or better, make this node async?
-    # LangGraph nodes can be async. Let's make gather_context_node async if possible.
-    # But wait, gather_context_node is def (sync) in current file map? 
-    # Let's check signature. The original file showed `def gather_context_node`.
-    # We can invoke async runner inside or just make it async.
-    # For safety, let's keep it sync wrapper or check if we can switch to async.
-    # Actually, ThreadPoolExecutor is used below, so it's sync.
-    # We'll use a helper to run async router.
-    
-    from app.llm_controller import run_llm # ensure import if used, but router uses it internally
-    
-    selected_categories = []
-    if _knowledge_router:
-        # We need to run this async method synchronously here or change node to async
-        import asyncio
-        try:
-             # simple loop for now
-             selected_categories = asyncio.run(_knowledge_router.run(state["user_input"]))
-        except Exception as e:
-             logger.warning(f"Failed to route knowledge: {e}")
-             # Fallback: could default to all or none. None is safer.
-
-    def fetch_rag():
-        # 1. Project RAG (Standard)
-        docs = _rag.search(state["user_input"], k=4)
-        project_txt = "\n\n".join([d.page_content for d in docs]) if docs else ""
-        
-        # 2. Global Knowledge (New)
-        if hasattr(_rag, "knowledge_dir") and selected_categories: # Check if _rag is GlobalRAG? No, _rag is ProjectRAG.
-             # We need access to GlobalRAG. 
-             # Wait, in the graph, `_rag` is typically ProjectRAG.
-             # We need a `_global_rag` instance or access method.
-             # The plan didn't explicitly add `_global_rag` global var, but we should.
-             pass
-        return project_txt
-
-    # REVISIT: We need _global_rag in globals.
-    pass 
-
-# ... (rest of file)
-
-# ... (Previous code)
-
-def gather_context_node(state: State) -> State:
-    emit("retrieve", "Gathering process context...")
-    def fetch_rag():
-        docs = _rag.search(state["user_input"], k=4)
-        return "\n\n".join([d.page_content for d in docs]) if docs else ""
-    def fetch_organic():
-        # Search BOTH Project and Global memories
-        context_parts = []
-        
-        # 1. Global (User Preferences)
-        if _global_memory:
-            g_mems = _global_memory.search(state["user_input"], k=3)
-            if g_mems:
-                context_parts.append("GLOBAL PREFERENCES:\n" + "\n".join([f"- {m}" for m in g_mems]))
-        
-        # 2. Project (Facts/Decisions)
-        if _organic_memory:
-            p_mems = _organic_memory.search(state["user_input"], k=3)
-            if p_mems:
-                context_parts.append("PROJECT CONTEXT:\n" + "\n".join([f"- {m}" for m in p_mems]))
-                
-        return "\n\n".join(context_parts)
-    def fetch_db():
-        cid = state["conversation_id"]
-        return {
-            "summary": _store.get_summary(cid),
-            "recent": _store.get_recent(cid, limit=_recent_turns),
-            "pinned": "\n".join([f"- {m}" for m in _store.get_user_pinned_memories()])
-        }
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        state["retrieved_docs"] = executor.submit(fetch_rag).result()
-        state["organic_memories"] = executor.submit(fetch_organic).result()
-        db_res = executor.submit(fetch_db).result()
-        state.update({"summary": db_res["summary"], "recent": db_res["recent"], "pinned_memories": db_res["pinned"]})
-    return state
-
-# ... (Previous code)
-
-async def rate_memory_node(state: State) -> State:
-    # Safe Preference Memory (Hardened)
-    if not _organic_memory or state.get("execution_mode") != "EXECUTE": 
-        return state
-
-    last = state["messages"][-1]
-    if "Error:" in last.content and "restricted" in last.content:
-        return state
-        
-    from app.specs import UNKNOWN_DOMAIN
-    domain = state.get("creative_domain", UNKNOWN_DOMAIN)
-
-    # Note: We pass rag_context as empty for now, but in future could pass prev context to avoid dupes
-    res = await _memory_rater.run(state["user_input"], "", domain=domain)
-    
-    for m in res.get("new", []):
-        if m.get("importance", 0) >= 3:
-            content = m["content"]
-            scope = m.get("scope", "PROJECT").upper()
-            
-            # ROUTING LOGIC
-            if scope == "GLOBAL" and _global_memory:
-                 _global_memory.add_memory(content=content, source="user", scope="global")
-                 logger.info(f"Saved GLOBAL preference: {content}")
-            else:
-                 # Default to Project
-                 _organic_memory.add_memory(content=content, source="user", scope="project")
-                 logger.info(f"Saved PROJECT memory for {domain}: {content}")
-            
-    return state
-
-# ... (Previous code)
-
-def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory=None, global_memory=None):
-    global _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _controller, _tools, _research_gate, _inspiration_gate, _fact_synthesizer, _pattern_extractor, _memory_rater
-    _llms, _store, _rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory = llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory, global_memory
-    
-    _controller = ControlDecision(llms)
-    # ... (Rest of function)
-    
-    # Tools setup
-    from app.agent_tools import generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web
-    from app.tools.vision import analyze_image
-    from app.tools.memory import make_memory_tools
-    _tools = [calc, make_rag_search_tool(rag), generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web, analyze_image]
-    if organic_memory: _tools.extend(make_memory_tools(organic_memory))
-    # NOTE: We can add global memory tools here too if we want manual control, but for now purely implicit.
-    
-    g = StateGraph(State)
-    # ... (Rest of graph definition)
-
-    mode = state.get("execution_mode")
-    approval = state.get("approval_required")
-    skip_nodes = state.get("skip_nodes", [])
-    
-    if mode == "EXECUTE" or state.get("intent_confirmed"):
-        if target not in ["build_prompt", "generate", "run_tools", "persist", "rate_memory"]:
-            logger.info(f"Router: Forcing build_prompt in EXECUTE mode (target was {target})")
-            return "build_prompt"
-                
-    if target in skip_nodes:
-        if target == "research_gate": return "inspiration_gate"
-        elif target == "inspiration_gate": return "control_decision"
-        return "control_decision"
-
-    clarification_attempts = state.get("clarification_attempts", 0)
-    confidence = state.get("confidence", 0.0)
-    if clarification_attempts >= 1 and confidence < 0.8:
-        if target not in ["build_prompt", "run_tools"]:
-             logger.warning("Router: Hard Stop - Max clarification reached. Forcing EXECUTE.")
-             return "build_prompt"
-
-    if approval and target in ["generate", "run_tools"]:
-        logger.warning("Hard Guard: Blocked execution due to approval_required")
-        return "store_answer"
-        
-    return target
+# [DELETED DUPLICATE BLOCK 120-282]
 
 edges_map = {
     "research_gate": "research_gate",
@@ -756,6 +595,50 @@ async def qa_gate_node(state: State) -> State:
         state.update({"execution_mode": "PROPOSE", "approval_required": True, "awaiting_user": True, "answer": msg})
         return {"messages": [AIMessage(content=msg)], "answer": msg}
     return state
+    
+def router(state: State) -> str:
+    """
+    Deterministic Router Edge.
+    Decides actual next node based on state signals (overriding LLM if needed).
+    """
+    target = state.get("route")
+    mode = state.get("execution_mode")
+    approval = state.get("approval_required")
+    skip_nodes = state.get("skip_nodes", [])
+    
+    # 1. EXECUTE OVERRIDE (The Latch)
+    if mode == "EXECUTE" or state.get("intent_confirmed"):
+        # If we are in EXECUTE mode, we MUST be in the execution pipeline.
+        # If the LLM/Controller tried to send us back to research/gates, we force build_prompt.
+        # Allowed execution nodes: build_prompt, generate, run_tools, persist, rate_memory, qa_gate
+        if target not in ["build_prompt", "generate", "run_tools", "persist", "rate_memory", "qa_gate"]:
+            logger.info(f"Router: Forcing build_prompt in EXECUTE mode (target was {target})")
+            return "build_prompt"
+        return target or "build_prompt"
+                
+    # 2. SKIP HANDLER (Fallback Logic)
+    if target in skip_nodes:
+        # Standard Waterfall: Research -> Inspiration -> Control
+        if target == "research_gate": return "inspiration_gate"
+        elif target == "inspiration_gate": return "control_decision"
+        return "control_decision" # Default fallback
+
+    # 3. SAFETY NETS
+    clarification_attempts = state.get("clarification_attempts", 0)
+    confidence = state.get("confidence", 0.0)
+    
+    # Stop endless clarification loops
+    if clarification_attempts >= 2 and confidence < 0.8:
+        if target not in ["build_prompt", "run_tools"]:
+             logger.warning("Router: Hard Stop - Max clarification reached. Forcing EXECUTE.")
+             return "build_prompt"
+
+    # Block Execution if Approval Required
+    if approval and target in ["generate", "run_tools", "build_prompt"]:
+        logger.warning("Hard Guard: Blocked execution due to approval_required")
+        return "store_answer"
+        
+    return target or "control_decision"
 
 def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory=None, global_memory=None, global_rag=None, knowledge_router=None):
     global _llms, _store, _rag, _global_rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _controller, _tools, _research_gate, _inspiration_gate, _fact_synthesizer, _pattern_extractor, _memory_rater, _knowledge_router

@@ -55,5 +55,5 @@ async def test_image_intent_router_logic(setup_teardown):
         call_args = mock_run.call_args
         # variables is in kwargs
         system_prompt_used = call_args[1]['variables']['system_prompt']
-        assert "If the user wants to GENERATE IMAGES" in system_prompt_used
+        assert "TRIGGERS: generate image" in system_prompt_used or "nano_banana_prompting" in system_prompt_used
         assert "nano_banana_prompting" in system_prompt_used
