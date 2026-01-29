@@ -82,9 +82,10 @@ async def test_governance_priority_and_decay(setup_teardown):
         # Input to router was [branding, ad_compliance], Output should be [ad_compliance, branding]
         assert selected == ["ad_compliance", "branding"]
         
-        # 3. Verify Decay Warning in System Prompt
+        # 3. Verify Decay Warning in System Prompt (passed via rules_context)
         call_args = mock_run.call_args
-        system_prompt = call_args[1]['variables']['system_prompt']
+        variables = call_args[1]['variables']
+        system_prompt = variables.get('rules_context', '')
         
         assert "stale_topic" in system_prompt
         assert "[WARNING: STALE]" in system_prompt

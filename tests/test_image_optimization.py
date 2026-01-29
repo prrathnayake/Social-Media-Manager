@@ -54,6 +54,14 @@ async def test_image_intent_router_logic(setup_teardown):
         # Verify the system prompt passed to LLM contains our new instruction
         call_args = mock_run.call_args
         # variables is in kwargs
-        system_prompt_used = call_args[1]['variables']['system_prompt']
-        assert "TRIGGERS: generate image" in system_prompt_used or "nano_banana_prompting" in system_prompt_used
-        assert "nano_banana_prompting" in system_prompt_used
+        # Verify the system prompt logic via rules_context passed to variables
+        call_args = mock_run.call_args
+        # variables is in kwargs (position 1 in this call style: run_llm(call_id, variables, ...))
+        # Wait, run_llm signature is (call_id, variables=..., ...)
+        # call_args[1] is kwargs.
+        
+        variables = call_args[1]['variables']
+        rules_context = variables.get('rules_context', '')
+        
+        # Check if our triggers made it into the context
+        assert "TRIGGERS: generate image" in rules_context or "nano_banana_prompting" in rules_context

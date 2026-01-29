@@ -19,6 +19,7 @@ ALLOWLIST = {
     "app/graph.py",              # Graph orchestration
     "app/cli.py",                # CLI entry point
     "app/tools/search_providers.py", # Tool implementation using ainvoke
+    "app/utils/resilience.py",   # Low-level retry wrapper
     "tests/",                    # Test mocks
 }
 

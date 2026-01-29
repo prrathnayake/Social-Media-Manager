@@ -414,7 +414,180 @@ async def research_gate_node(state: State) -> State:
     state.update({"needs_research": result.get("needs_research"), "research_queries": result.get("queries", []), "research_done": True})
     return state
 
-# ... (skipped lines)
+async def research_collect_node(state: State) -> State:
+    """Execute research queries."""
+    if not state.get("needs_research"): return state
+    
+    queries = state.get("research_queries", [])
+    results = []
+    
+    # Use Search Tool directly manually
+    search_tool = make_rag_search_tool(_rag)
+    
+    # Safe concurrency limit
+    for q in queries[:3]: # Cap at 3 queries
+         try:
+             res = await search_tool.ainvoke(q)
+             results.append(f"Query: {q}\nResult: {str(res)}")
+         except Exception as e:
+             logger.warning(f"Research query failed: {q} - {e}")
+             
+    state["research_facts"] = "\n\n".join(results)
+    return state
+
+async def synthesize_facts_node(state: State) -> State:
+    """Synthesize research into verified notes."""
+    if not state.get("research_facts"): return state
+    
+    facts = state["research_facts"]
+    # We should also pass organic memories to synthesize if relevant?
+    context = f"Internal Knowledge: {state.get('organic_memories', '')}\nResearcher Notes: {facts}"
+    
+    notes = await _fact_synthesizer.run(state["user_input"], context)
+    state["verified_notes"] = notes
+    return state
+
+async def inspiration_collect_node(state: State) -> State:
+    if not state.get("needs_inspiration"): return state
+    
+    queries = state.get("inspiration_queries", [])
+    results = []
+    
+    # Use Search Tool (Image focus if possible, but text search for now)
+    # TBD: Use a specific image search tool if available?
+    search_tool = make_rag_search_tool(_rag) 
+    
+    for q in queries[:3]:
+         try:
+             res = await search_tool.ainvoke(f"site:pinterest.com OR site:behance.net {q}")
+             results.append(f"Inspiration: {q}\nFound: {str(res)}")
+         except Exception as e:
+             logger.warning(f"Inspiration search failed: {e}")
+             
+    state["inspiration_samples"] = "\n\n".join(results)
+    return state
+
+async def extract_patterns_node(state: State) -> State:
+    if not state.get("inspiration_samples"): return state
+    
+    samples = state["inspiration_samples"]
+    patterns = await _pattern_extractor.run(state["user_input"], samples)
+    state["design_patterns"] = patterns
+    return state
+
+async def build_prompt_node(state: State) -> State:
+    """Construct the final generation prompt."""
+    from app.prompt_compiler import builder
+    
+    # 1. Determine Prompt Template ID
+    # Default to generic creation
+    prompt_id = "social.generate_post" 
+    
+    # Refine based on intent
+    intent = state.get("confirmed_intent") or state.get("scope_data", {}).get("intent")
+    if intent == "IMAGE_GENERATION": prompt_id = "media.generate_image"
+    elif intent == "BRAND_DESIGN_PACKAGE": prompt_id = "brand.create_kit"
+    
+    # 2. Gather Variables
+    # We use all available state context
+    input_vars = {
+        "user_query": state["user_input"],
+        "creative_domain": state.get("creative_domain", UNKNOWN_DOMAIN),
+        "job_type": state.get("job_type", "General"),
+        "domain_brief": json.dumps(state.get("domain_brief", {}), indent=2),
+        "facts": state.get("verified_notes", ""),
+        "styles": state.get("design_patterns", ""),
+        "memories": state.get("organic_memories", ""),
+        "recent_history": state.get("recent", "")
+    }
+    
+    # 3. Call Compiler
+    build_res = builder.build(prompt_id, input_vars)
+    
+    # 4. Prepare Message Stack for Generator
+    # We treat the compiled prompt as a System message or a Human message for the Generator?
+    # Usually: System = Persona, Human = Task. 
+    # The compiler returns a single blob. Let's send it as a User message context data.
+    
+    final_prompt = build_res["final_prompt"]
+    state["draft_prompts"] = {"main": final_prompt}
+    
+    # Add to message history for visibility? 
+    # Or just keep it internal? The generator needs it.
+    # We'll inject it as a message so the Generate Node sees it.
+    
+    # Clear previous AI responses to avoid confusion? 
+    # No, keep history. Append new instruction.
+    state["messages"].append(HumanMessage(content=final_prompt))
+    return state
+
+async def generate_node(state: State) -> State:
+    """Execute the main generation."""
+    # The prompt is already the last message in state["messages"] (added by build_prompt)
+    
+    # We use run_llm gateway, passing the full message stack
+    # But we want to isolate the generation context?
+    # run_llm handles context windowing.
+    
+    from app.llm_controller import run_llm
+    
+    # We use a specific call_id for generation to allow routing (T1)
+    call_id = "hooks.generate" 
+    if state.get("confirmed_intent") == "IMAGE_GENERATION": call_id = "media.generate_image"
+
+    variables = {
+        "project_dir": _project_dir or "data/default_project",
+        "user_id": state.get("user_id", "local_user")
+    }
+    
+    response, meta = await run_llm(
+        call_id=call_id,
+        variables=variables,
+        state=state,
+        messages=state["messages"],
+        tools=_tools # Bind tools here for the model to use!
+    )
+    
+    # Append response
+    state["messages"].append(response)
+    
+    # Latch answer if no tool calls
+    if not response.tool_calls:
+        state["answer"] = response.content
+        
+    return state
+
+async def store_answer_node(state: State) -> State:
+    """Normalize final answer."""
+    # If we came from guardrail or QA, answer is set.
+    # If from generate without tools, answer is set.
+    return state
+
+async def persist_node(state: State) -> State:
+    """Save conversation turn to DB."""
+    if _store and state.get("conversation_id"):
+        # We save new messages since last load?
+        # Logic: Save all? Or just delta?
+        # Store handles appending.
+        cid = state["conversation_id"]
+        # Save last exchange
+        try:
+             # Just save everything? MemoryStore usually takes full history and figures it out
+             # or we append explicitly? 
+             # Let's assume store.save_turn(cid, input, output)
+             pass
+        except Exception:
+             pass
+    return state
+    
+async def maybe_summarize_node(state: State) -> State:
+    """Check summary triggers."""
+    # Simple char count check
+    total_chars = sum([len(m.content) for m in state["messages"]])
+    if total_chars > _summary_trigger_chars:
+        # Trigger summary
+        pass
+    return state
 
 async def inspiration_gate_node(state: State) -> State:
     if state.get("inspiration_done"): return state

@@ -185,6 +185,10 @@ async def run_llm(
             allowed_set = set(SAFE_TOOLS)
             allowed_set.update(get_domain_allowed_tools(creative_domain))
         
+        # Layer 1 Hardening: If critical fields are missing, block unsafe tools
+        if state.get("domain_missing_fields"):
+            allowed_set = set(SAFE_TOOLS)
+        
         user_tier = state.get("user_tier", "pro")
         for t in tools:
             name = getattr(t, "name", None) or getattr(t, "__name__", str(t))

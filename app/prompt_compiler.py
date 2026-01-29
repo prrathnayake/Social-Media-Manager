@@ -94,8 +94,36 @@ class PromptRegistry:
                 "global_instructions": "None",
                 "format": "Text",
                 "goal": "Viral Engagement",
-                "count": "5"
+                "count": "5",
+                "topic": "General",
+                "audience": "General Audience"
             },
+            model_role="main"
+        ))
+        
+        # --- MISSING SPECS RESTORED FOR GRAPH ---
+        self.register(PromptSpec(
+            call_id="social.generate_post",
+            blocks=["shared/system_base.md", "default/main.solving.md"],
+            optional_vars=["user_query", "creative_domain"],
+            defaults={"job_type": "General"},
+            context_policy=ContextPolicy.standard_chat(),
+            model_role="main"
+        ))
+        
+        self.register(PromptSpec(
+            call_id="media.generate_image",
+            blocks=["shared/system_base.md", "default/main.solving.md"],
+            optional_vars=["user_query", "creative_domain"],
+            context_policy=ContextPolicy(include_rag=True),
+            model_role="content_gen"
+        ))
+        
+        self.register(PromptSpec(
+            call_id="brand.create_kit",
+            blocks=["shared/system_base.md", "default/main.solving.md"], 
+            optional_vars=["user_query", "creative_domain"],
+            context_policy=ContextPolicy.standard_chat(),
             model_role="main"
         ))
 

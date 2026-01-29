@@ -25,13 +25,13 @@ async def test_expanded_categories_detection():
     cats = router.get_available_categories()
     print(f"Detected Categories: {cats} in {app.config.settings.knowledge_dir}")
     
-    assert "branding_essentials" in cats
-    assert "ad_compliance" in cats
+    assert "branding" in cats
+    assert "compliance" in cats
     assert "visual_design_principles" in cats
     
     # 2. Simulate a run 
     with patch("app.processors.run_llm") as mock_run:
-        mock_run.return_value = (MagicMock(content='{"relevant_categories": ["ad_compliance"]}'), {})
+        mock_run.return_value = (MagicMock(content='{"relevant_categories": ["compliance"]}'), {})
         
         selected = await router.run("Is this ad text compliant?")
-        assert "ad_compliance" in selected
+        assert "compliance" in selected

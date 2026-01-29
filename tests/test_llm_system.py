@@ -27,14 +27,17 @@ def mock_usage_guard():
 
 @pytest.fixture
 def mock_llm_invoker():
-    # Patch select_model to return a mock wrapper
-    with patch("app.llm_controller.select_model") as mock_select:
+    # Patch ModelRouter as it is used directly in run_llm
+    with patch("app.llms.ModelRouter") as MockRouterClass:
+        mock_router_instance = MockRouterClass.return_value
+        
         # The wrapper returned by select_model has a .llm property which is the LangChain executable
         mock_wrapper = MagicMock()
         mock_executable = AsyncMock()
         mock_wrapper.llm = mock_executable
         
-        mock_select.return_value = mock_wrapper
+        # Configure router to return our wrapper
+        mock_router_instance.select_model.return_value = mock_wrapper
         
         # Setup default response for ainvoke
         mock_response = MagicMock()
@@ -42,7 +45,6 @@ def mock_llm_invoker():
         mock_executable.ainvoke.return_value = mock_response
         
         # We yield the executable so tests can check calls if needed
-        # Or yield the mock_executable directly
         yield mock_executable
 
 @pytest.mark.asyncio
