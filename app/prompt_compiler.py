@@ -82,6 +82,27 @@ class PromptRegistry:
             model_role="utility"
         ))
 
+        # --- CONVERSATION HANDLING ---
+        self.register(PromptSpec(
+            call_id="conversation.respond",
+            blocks=["default/conversation.md"],
+            required_vars=["user_input"],
+            optional_vars=["context"],
+            defaults={"context": ""},
+            context_policy=ContextPolicy.minimal(),
+            model_role="utility"
+        ))
+        
+        self.register(PromptSpec(
+            call_id="conversation.clarify",
+            blocks=["default/clarify.md"],
+            required_vars=["user_input"],
+            optional_vars=["topic"],
+            defaults={"topic": "Unknown"},
+            context_policy=ContextPolicy.minimal(),
+            model_role="utility"
+        ))
+
         # --- CREATIVE GENERATION ---
         self.register(PromptSpec(
             call_id="hooks.generate",

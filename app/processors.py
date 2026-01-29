@@ -475,19 +475,9 @@ class ControlDecision(BaseProcessor):
                 "missing_fields": [],
                 "reason": "Deterministic rejection override"
             }
-
-        # Override 3: GREETING
-        if re.search(r"^\s*(hi|hello|hey|good morning|howdy|greetings)(\b|[.,!?]|$)", user_msg):
-            logger.info("Deterministic Override: Greeting detected.")
-            return {
-                "next_node": "build_prompt",
-                "execution_mode": "COLLECTING",
-                "approval_required": False,
-                "awaiting_user": False,
-                "skip_nodes": ["research_gate", "inspiration_gate", "synthesize"],
-                "questions": [],
-                "reason": "Greeting - direct response"
-            }
+            
+        # NOTE: Greeting routing is now handled by the controller LLM
+        # which routes to 'conversation' node
             
         # --- 1. TRAFFIC LIGHT ENFORCEMENT ---
         if current_mode == "EXECUTE" or packet.get("intent_confirmed"):

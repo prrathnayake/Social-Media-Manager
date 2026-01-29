@@ -55,6 +55,7 @@ chats/
 # FAISS indices
 memory_faiss/
 rag_faiss/
+rag_faiss_global/
 
 # OS
 .DS_Store

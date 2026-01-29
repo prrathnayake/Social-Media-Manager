@@ -212,6 +212,44 @@ def guard_rail_node(state: State) -> State:
     log_step("guard_rail", f"Blocked - out of scope")
     return {"messages": [AIMessage(content=msg)], "answer": msg}
 
+async def conversation_node(state: State) -> State:
+    """Handle greetings and general chat via LLM - no hardcoded messages."""
+    from app.llm_controller import run_llm
+    log_step("conversation", "Handling conversational response via LLM")
+    
+    resp_msg, _ = await run_llm(
+        call_id="conversation.respond",
+        variables={
+            "user_input": state.get("user_input", ""),
+            "context": state.get("summary", "")
+        }
+    )
+    return {
+        "messages": [resp_msg], 
+        "answer": resp_msg.content, 
+        "awaiting_user": True
+    }
+
+async def task_clarify_node(state: State) -> State:
+    """Ask what task the user wants via LLM - no hardcoded messages."""
+    from app.llm_controller import run_llm
+    log_step("task_clarify", "Asking for task clarification via LLM")
+    
+    topic = state.get("domain_brief", {}).get("topic", "")
+    
+    resp_msg, _ = await run_llm(
+        call_id="conversation.clarify",
+        variables={
+            "user_input": state.get("user_input", ""),
+            "topic": topic
+        }
+    )
+    return {
+        "messages": [resp_msg], 
+        "answer": resp_msg.content, 
+        "awaiting_user": True
+    }
+
 def gather_context_node(state: State) -> State:
     log_step("context", f"Gathering context for: {state.get('user_input', '')[:50]}...")
     emit("retrieve", "Gathering process context...")
@@ -804,6 +842,8 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
     g = StateGraph(State)
     g.add_node("scope_node", scope_node)
     g.add_node("guard_rail", guard_rail_node)
+    g.add_node("conversation", conversation_node)
+    g.add_node("task_clarify", task_clarify_node)
     g.add_node("gather_context", gather_context_node)
     g.add_node("control_decision", control_decision_node)
     g.add_node("research_gate", research_gate_node)
@@ -824,8 +864,10 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
     g.set_entry_point("scope_node")
     g.add_conditional_edges("scope_node", lambda s: "gather_context" if s.get("scope_data", {}).get("scope") in ["SOCIAL_MEDIA_RELATED", "AMBIGUOUS"] else "guard_rail")
     g.add_edge("guard_rail", "store_answer")
+    g.add_edge("conversation", "store_answer")
+    g.add_edge("task_clarify", "store_answer")
     g.add_edge("gather_context", "control_decision")
-    g.add_conditional_edges("control_decision", router, edges_map)
+    g.add_conditional_edges("control_decision", router, {**edges_map, "conversation": "conversation", "task_clarify": "task_clarify"})
     g.add_edge("research_gate", "research_collect")
     g.add_edge("research_collect", "synthesize")
     g.add_edge("synthesize", "control_decision")
