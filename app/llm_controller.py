@@ -1,4 +1,10 @@
 from typing import Dict, Any, Tuple, List
+import os
+import json
+import hashlib
+import time
+from datetime import datetime
+
 from app.prompt_compiler import builder
 from app.memory_resolver import resolver
 from app.logger import get_logger
@@ -6,10 +12,7 @@ from app.usage import UsageGuard, UnitType, QuotaExceededError
 from app.config import settings
 from app.llms import build_llms, select_model
 from langchain_core.messages import SystemMessage, AIMessage, BaseMessage
-import os
-import json
-import hashlib
-from datetime import datetime
+from app.structured_logger import log_llm, log_llm_done, log_error
 
 logger = get_logger()
 
@@ -202,9 +205,14 @@ async def run_llm(
     from app.utils.resilience import safe_llm_invoke
     input_msgs = messages if messages else [SystemMessage(content=prompt_text)]
     
+    # Log LLM Request
+    model_name = getattr(llm_instance.llm, 'model_name', str(tier))
+    log_llm(call_id, prompt_text, final_vars, tier.name, model_name)
+    
     # Retry Loop for Contract Violation
     contract = ModelPolicy.get_contract(call_id)
     max_retries = 1
+    start_time = time.time()
     
     for attempt in range(max_retries + 1):
         try:
@@ -262,6 +270,15 @@ async def run_llm(
 
     guard.record_usage(unit)
     _log_call(call_id, prompt_text, response_msg.content, meta)
+    
+    # Log LLM Response
+    duration_ms = (time.time() - start_time) * 1000
+    response_text = response_msg.content if response_msg.content else ""
+    # Estimate tokens (rough approximation)
+    tokens_in = len(prompt_text) // 4
+    tokens_out = len(response_text) // 4
+    log_llm_done(call_id, response_text, tokens_in, tokens_out, duration_ms, model_name, cached=bool(cache_key and cache_key in _t0_cache))
+    
     return response_msg, meta
 
 def _mock_model_execution(prompt: str, call_id: str, variables: Dict[str, Any]) -> str:

@@ -33,9 +33,11 @@ from app.usage import UsageGuard, UnitType, QuotaExceededError
 from app.guards import is_approval, is_delegation, BRAND_DEFAULTS
 from app.specs import DOMAINS, UNKNOWN_DOMAIN, DOMAIN_MIN_SPEC, DOMAIN_DEFAULTS, validate_and_patch_domain_brief
 from app.domain_tools import detect_domain, detect_job_type, extract_brief_patch
+from app.structured_logger import log_step, log_tool, log_error, get_structured_logger
 
 # Initialize logger
 logger = get_logger()
+slog = get_structured_logger()
 
 class State(TypedDict, total=False):
     conversation_id: str
@@ -192,6 +194,7 @@ async def scope_node(state: State) -> State:
     detected = detect_intent_from_keywords(user_input)
     if detected:
         state["scope_data"] = {"scope": "SOCIAL_MEDIA_RELATED", "intent": detected}
+        log_step("scope", f"Pattern matched: {detected}")
         return state
         
     from app.scope import ScopeGuardian
@@ -199,15 +202,18 @@ async def scope_node(state: State) -> State:
     emit("respond", "Checking task scope...")
     result = await guardian.classify(user_input)
     state["scope_data"] = result
+    log_step("scope", f"Classification: {result.get('scope', 'unknown')}", {"intent": result.get("intent")})
     return state
 
 def guard_rail_node(state: State) -> State:
     data = state.get("scope_data", {})
     scope_val = data.get("scope", "OUT_OF_SCOPE")
     msg = f"I specialize in social media content. This request seems outside my scope."
+    log_step("guard_rail", f"Blocked - out of scope")
     return {"messages": [AIMessage(content=msg)], "answer": msg}
 
 def gather_context_node(state: State) -> State:
+    log_step("context", f"Gathering context for: {state.get('user_input', '')[:50]}...")
     emit("retrieve", "Gathering process context...")
     
     # --- Global Knowledge Routing ---

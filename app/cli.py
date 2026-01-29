@@ -228,7 +228,9 @@ class CLIAgent:
             "/register": self.cmd_register,
             "/balance": self.cmd_balance,
             "/logout": self.cmd_logout,
-            "/profile": self.cmd_profile
+            "/profile": self.cmd_profile,
+            "/logs": self.cmd_logs,
+            "/context": self.cmd_context
         }
         
         handler = handlers.get(cmd)
@@ -591,6 +593,73 @@ class CLIAgent:
 
     def cmd_clear(self, _):
         console.clear()
+
+    def cmd_logs(self, args: list[str]):
+        """View structured logs. Usage: /logs [agent|llm|tools|errors] [lines]"""
+        from pathlib import Path
+        
+        category = "agent"  # Default
+        lines = 30  # Default lines to show
+        
+        if args:
+            if args[0] in ["agent", "llm", "tools", "errors"]:
+                category = args[0]
+                if len(args) > 1:
+                    try:
+                        lines = int(args[1])
+                    except ValueError:
+                        pass
+            else:
+                try:
+                    lines = int(args[0])
+                except ValueError:
+                    console.print(f"[yellow]Usage: /logs [agent|llm|tools|errors] [lines][/yellow]")
+                    return
+        
+        log_dir = Path("logs") / category
+        if not log_dir.exists():
+            console.print(f"[yellow]No logs found for '{category}'[/yellow]")
+            return
+        
+        # Get today's log file
+        from datetime import datetime
+        today = datetime.now().strftime("%Y-%m-%d")
+        log_file = log_dir / f"{today}.log"
+        
+        if not log_file.exists():
+            # Try to find most recent log
+            files = sorted(log_dir.glob("*.log"), reverse=True)
+            if files:
+                log_file = files[0]
+            else:
+                console.print(f"[yellow]No log files in '{category}'[/yellow]")
+                return
+        
+        console.print(f"\n[bold cyan]📋 {category.upper()} Logs ({log_file.name})[/bold cyan]\n")
+        
+        try:
+            with open(log_file, "r", encoding="utf-8") as f:
+                content = f.readlines()
+            
+            # Show last N lines
+            for line in content[-lines:]:
+                # Syntax highlighting for common patterns
+                line = line.rstrip()
+                if "ERROR" in line or "❌" in line:
+                    console.print(f"[red]{line}[/red]")
+                elif "STEP:" in line or "🎯" in line or "🔍" in line:
+                    console.print(f"[cyan]{line}[/cyan]")
+                elif "LLM" in line or "🧠" in line:
+                    console.print(f"[magenta]{line}[/magenta]")
+                elif "TOOL" in line or "🛠" in line:
+                    console.print(f"[yellow]{line}[/yellow]")
+                elif "===" in line or "---" in line:
+                    console.print(f"[dim]{line}[/dim]")
+                else:
+                    console.print(line)
+                    
+        except Exception as e:
+            console.print(f"[red]Error reading logs: {e}[/red]")
 
     def cmd_usage(self, _):
         proj_name = self.ctx.project or DEFAULT_PROJECT_NAME
