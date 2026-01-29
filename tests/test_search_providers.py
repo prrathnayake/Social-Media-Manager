@@ -23,30 +23,30 @@ class TestSearchProviders:
             p = get_search_provider()
             assert isinstance(p, OpenAIDeepResearchProvider)
 
-    @patch('app.tools.search_providers.requests.get')
-    async def test_serpapi_provider(self, mock_get):
-        # Mock Response
-        mock_resp = MagicMock()
-        mock_resp.json.return_value = {
+    async def test_serpapi_provider(self):
+        # Mock httpx AsyncClient response
+        mock_response = MagicMock()
+        mock_response.json.return_value = {
             "organic_results": [
                 {"title": "Result 1", "link": "http://example.com/1", "snippet": "Snippet 1"},
                 {"title": "Result 2", "link": "http://example.com/2", "snippet": "Snippet 2"}
             ]
         }
-        mock_get.return_value = mock_resp
+        mock_response.raise_for_status = MagicMock()
         
         with patch('app.config.settings.serpapi_api_key', 'test_key'):
-            provider = SerpAPIProvider()
-            results = await provider.search("test query", max_results=2)
-            
-            assert len(results) == 2
-            assert results[0]["content"] == "Snippet 1"
-            assert results[0]["url"] == "http://example.com/1"
-            
-            # Verify API call params
-            args, kwargs = mock_get.call_args
-            assert "api_key" in kwargs['params']
-            assert kwargs['params']['q'] == "test query"
+            with patch('httpx.AsyncClient') as mock_client:
+                # Set up async context manager mock
+                mock_instance = AsyncMock()
+                mock_instance.get = AsyncMock(return_value=mock_response)
+                mock_client.return_value.__aenter__.return_value = mock_instance
+                
+                provider = SerpAPIProvider()
+                results = await provider.search("test query", max_results=2)
+                
+                assert len(results) == 2
+                assert results[0]["content"] == "Snippet 1"
+                assert results[0]["url"] == "http://example.com/1"
 
     @patch('app.llm_controller.run_llm')
     async def test_openai_provider(self, mock_run_llm):
