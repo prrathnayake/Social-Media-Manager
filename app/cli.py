@@ -112,6 +112,18 @@ class CLIAgent:
         self.ctx = CLIContext()
         get_emitter().subscribe(self._on_event)
         
+        # Initialize Global Knowledge Store ONCE at startup
+        from app.rag import GlobalRAG
+        console.print("[dim]Loading global knowledge...[/dim]")
+        self._global_rag = GlobalRAG(settings.openai_api_key)
+        try:
+            count = self._global_rag.ingest_knowledge_files()
+            if count > 0:
+                console.print(f"[green]Loaded {count} knowledge chunks.[/green]")
+        except Exception as e:
+            logger.warning(f"Failed to load global knowledge: {e}")
+            self._global_rag = None
+        
     def start(self):
         """Main loop."""
         self._print_welcome()
@@ -980,7 +992,7 @@ class CLIAgent:
             prefs = PreferencesManager(self.ctx.project_dir)
             
             rag = ProjectRAG(self.ctx.project_dir, settings.openai_api_key)
-            self._sync_knowledge(rag, store)
+            # Global knowledge is loaded at startup, no per-chat sync needed
             
             # Build Graph
             from app.llms import build_llms
@@ -992,7 +1004,8 @@ class CLIAgent:
                 settings.recent_turns,
                 settings.summary_trigger_chars,
                 self.ctx.project_dir,
-                organic_memory=om
+                organic_memory=om,
+                global_rag=self._global_rag  # Use singleton initialized at startup
             )
             
             # Execute

@@ -60,17 +60,19 @@ async def safe_llm_invoke(executable, messages, **kwargs):
         with attempt:
             return await executable.ainvoke(messages, **kwargs)
 
-class ResilientEmbeddings:
+from langchain_core.embeddings import Embeddings as BaseEmbeddings
+from typing import List
+
+class ResilientEmbeddings(BaseEmbeddings):
     """
     Wrapper for Embeddings models that adds retry logic to embedding generation.
-    Compatible with LangChain Embeddings interface.
+    Inherits from LangChain's Embeddings base class for full FAISS compatibility.
     """
     def __init__(self, base_embeddings):
         self.base_embeddings = base_embeddings
 
-    def embed_documents(self, texts):
-        # Retry embedding generation for documents
-        # Use specific sync retryer for this class
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        """Embed a list of documents with retry logic."""
         from tenacity import Retrying
         sync_retry = Retrying(
             stop=stop_after_attempt(3),
@@ -84,8 +86,8 @@ class ResilientEmbeddings:
             with attempt:
                 return self.base_embeddings.embed_documents(texts)
 
-    def embed_query(self, text):
-        # Retry embedding generation for query
+    def embed_query(self, text: str) -> List[float]:
+        """Embed a single query with retry logic."""
         from tenacity import Retrying
         sync_retry = Retrying(
             stop=stop_after_attempt(3),
@@ -99,13 +101,13 @@ class ResilientEmbeddings:
             with attempt:
                 return self.base_embeddings.embed_query(text)
                 
-    # Async methods if needed (FAISS usually calls sync)
-    async def aembed_documents(self, texts):
+    # Async methods for potential async usage
+    async def aembed_documents(self, texts: List[str]) -> List[List[float]]:
          async for attempt in async_retry_external:
             with attempt:
                 return await self.base_embeddings.aembed_documents(texts)
 
-    async def aembed_query(self, text):
+    async def aembed_query(self, text: str) -> List[float]:
          async for attempt in async_retry_external:
             with attempt:
                 return await self.base_embeddings.aembed_query(text)
