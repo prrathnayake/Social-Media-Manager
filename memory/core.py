@@ -373,6 +373,15 @@ class MemoryStore:
         # --- INDEXES FOR ASSET LOG (Performance + Integrity) ---
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_status_type ON asset_log(status, type, created_at)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_hash ON asset_log(hash)")
+        
+        # Project Metadata table for key-value storage (knowledge fingerprints, etc.)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS project_metadata (
+                key TEXT PRIMARY KEY,
+                value TEXT,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         self.conn.commit()
     
     def get_all_memories(self) -> List[str]:

@@ -528,6 +528,7 @@ class CLIAgent:
         if not self._require_project(): return
         if not args: return
         arg = args[0]
+        om = self._get_organic_memory()
         try:
             if om.forget_memory_by_id(int(arg)):
                 console.print(f"[green]Forgot memory ID:[/green] {arg}")
@@ -1091,6 +1092,7 @@ class CLIAgent:
                 "answer": "",
                 "user_id": self.ctx.user_id,
                 "user_tier": self.ctx.tier.value,
+                "project_dir": self.ctx.project_dir,  # Needed for MemoryResolver and usage accounting
                 # Default flags
                 "execution_mode": "COLLECTING",
                 "approval_required": False,

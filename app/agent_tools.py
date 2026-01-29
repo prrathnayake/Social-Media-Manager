@@ -137,14 +137,14 @@ async def generate_media_asset(
     # Build Prompt via LLM (Nano Banana Pro Optimization)
     try:
         from app.llm_controller import run_llm
-        from app.llms import get_llms
+        from app.llms import build_llms
         from app.rag import GlobalRAG
         
         # We need LLMs instance. Since tools are stateless functions in LangChain usually, 
         # we might need to get global or pass it? 
-        # app.llms.get_llms() handles global caching effectively.
+        # app.llms.build_llms() handles global caching effectively.
         
-        llms = get_llms(settings)
+        llms = build_llms(settings)
         
         # Fetch Global Instructions
         global_instructions = ""

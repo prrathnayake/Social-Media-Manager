@@ -66,15 +66,15 @@ class SerpAPIProvider(SearchProvider):
         }
         
         try:
+             import httpx
              from app.utils.resilience import async_retry_external
              async for attempt in async_retry_external:
                 with attempt:
-                    # We use direct requests to avoid extra dependencies if possible, 
-                    # or langchain_community.utilities.SerpAPIWrapper if preferred.
-                    # Direct is lightweight.
-                    resp = requests.get("https://serpapi.com/search", params=params)
-                    resp.raise_for_status()
-                    data = resp.json()
+                    # Use async httpx to avoid blocking the event loop
+                    async with httpx.AsyncClient(timeout=30) as client:
+                        resp = await client.get("https://serpapi.com/search", params=params)
+                        resp.raise_for_status()
+                        data = resp.json()
             
              results = []
              # Organic results

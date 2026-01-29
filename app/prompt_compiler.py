@@ -196,6 +196,15 @@ class PromptRegistry:
             context_policy=ContextPolicy.minimal(),  
             model_role="utility"
         ))
+        
+        # Deep research provider prompt (uses simple inline template)
+        self.register(PromptSpec(
+            call_id="tools.deep_research",
+            blocks=[],  # Inline template - no external block file
+            required_vars=["query"],
+            context_policy=ContextPolicy.minimal(),  
+            model_role="utility"
+        ))
 
         # --- SPECIAL UTILITIES ---
         self.register(PromptSpec(
