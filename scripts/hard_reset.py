@@ -28,7 +28,11 @@ def hard_reset():
         "data",
         "chats",
         "logs",
+        "runs",
         "memory_faiss",
+        "rag_faiss",
+        "rag_faiss_global",
+        "assets",
         ".pytest_cache",
         "build",
         "dist"
