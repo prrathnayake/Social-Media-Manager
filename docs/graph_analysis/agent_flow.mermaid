@@ -1,38 +1,38 @@
 graph TD
     %% Nodes
-    START((Start)) --> SCOPE_NODE[Scope Node<br/>(ScopeGuardian)]
+    START((Start)) --> SCOPE_NODE["Scope Node<br/>(ScopeGuardian)"]
     
     %% Scope Logic
-    SCOPE_NODE -- "Scope=SOCIAL_MEDIA_RELATED" --> GATHER_CONTEXT[Gather Context<br/>(Retrieval)]
-    SCOPE_NODE -- "Scope=OUT_OF_SCOPE" --> GUARD_RAIL[Guard Rail<br/>(Block)]
+    SCOPE_NODE -- "Scope=SOCIAL_MEDIA_RELATED" --> GATHER_CONTEXT["Gather Context<br/>(Retrieval)"]
+    SCOPE_NODE -- "Scope=OUT_OF_SCOPE" --> GUARD_RAIL["Guard Rail<br/>(Block)"]
     GUARD_RAIL --> END((End))
     
     %% Main Controller
-    GATHER_CONTEXT --> CONTROL_DECISION{Control Decision<br/>(LLM Router)}
+    GATHER_CONTEXT --> CONTROL_DECISION{"Control Decision<br/>(LLM Router)"}
     
     %% Control Routes
     CONTROL_DECISION -- "Mode=PROPOSE" --> STORE_ANSWER
-    CONTROL_DECISION -- "Route=conversation" --> CONVERSATION[Conversation<br/>(Chitchat)]
-    CONTROL_DECISION -- "Route=task_clarify" --> CLARIFY[Task Clarify<br/>(Intent)]
+    CONTROL_DECISION -- "Route=conversation" --> CONVERSATION["Conversation<br/>(Chitchat)"]
+    CONTROL_DECISION -- "Route=task_clarify" --> CLARIFY["Task Clarify<br/>(Intent)"]
     CONTROL_DECISION -- "Route=research_gate" --> RESEARCH_GATE{Research Gate}
     CONTROL_DECISION -- "Route=inspiration_gate" --> INSPIRATION_GATE{Inspiration Gate}
     CONTROL_DECISION -- "Route=extract_patterns" --> EXTRACT_PATTERNS[Extract Patterns]
-    CONTROL_DECISION -- "Route=build_prompt" --> BUILD_PROMPT[Build Prompt<br/>(Compile)]
+    CONTROL_DECISION -- "Route=build_prompt" --> BUILD_PROMPT["Build Prompt<br/>(Compile)"]
     
     %% Research Loop
-    RESEARCH_GATE -- "Needs Research" --> RESEARCH_COLLECT[Research Collect<br/>(Tools)]
+    RESEARCH_GATE -- "Needs Research" --> RESEARCH_COLLECT["Research Collect<br/>(Tools)"]
     RESEARCH_COLLECT --> SYNTHESIZE[Synthesize Facts]
     SYNTHESIZE --> CONTROL_DECISION
     RESEARCH_GATE -- "Skip" --> INSPIRATION_GATE
 
     %% Inspiration Loop
-    INSPIRATION_GATE -- "Needs Inspiration" --> INSPIRATION_COLLECT[Inspiration Collect<br/>(Search)]
+    INSPIRATION_GATE -- "Needs Inspiration" --> INSPIRATION_COLLECT["Inspiration Collect<br/>(Search)"]
     INSPIRATION_COLLECT --> EXTRACT_PATTERNS
     EXTRACT_PATTERNS --> CONTROL_DECISION
     INSPIRATION_GATE -- "Skip" --> BUILD_PROMPT
 
     %% Generation Loop
-    BUILD_PROMPT --> GENERATE[Generate Node<br/>(LLM)]
+    BUILD_PROMPT --> GENERATE["Generate Node<br/>(LLM)"]
     GENERATE -- "Tool Call" --> RUN_TOOLS[Run Tools]
     RUN_TOOLS --> GENERATE
     GENERATE -- "Final Answer" --> QA_GATE{QA Gate}
@@ -46,7 +46,7 @@ graph TD
     CLARIFY --> STORE_ANSWER
     
     STORE_ANSWER --> PERSIST[Persist Node]
-    PERSIST --> RATE_MEMORY[Rate Memory<br/>(Extraction)]
+    PERSIST --> RATE_MEMORY["Rate Memory<br/>(Extraction)"]
     RATE_MEMORY --> SUMMARIZE[Summarize]
     SUMMARIZE --> END
 
