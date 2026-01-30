@@ -240,3 +240,68 @@ def schedule_post(content: str, time_str: str, project_dir: Optional[str] = None
         
     logger.info(f"Tool call: schedule_post(len_content={len(content)}, time={dt})")
     return scheduler.schedule_post(content, dt, project_dir)
+
+
+@tool
+async def generate_video(
+    composition_id: str,
+    title_text: str = "Launch Day",
+    subtitle_text: str = "Coming Soon",
+    primary_color: str = "#FF5733",
+    output_filename: str = "video.mp4"
+) -> str:
+    """
+    Generate a video using Remotion (React + Node.js based video renderer).
+    
+    🎬 Remotion Capabilities:
+    - Programmatic video creation using React + JavaScript
+    - Dynamic videos (data-driven, personalized, template-based)
+    - Full control over animations (frame-accurate)
+    - Image, video, text, SVG, Lottie composition
+    - Audio control (music, SFX, timing)
+    - Multiple formats (MP4, WebM, GIF, vertical 9:16, etc.)
+    
+    Typical uses:
+    - Social media videos (Reels, TikTok, Shorts)
+    - Ads & creatives at scale
+    - Personalized videos (name, product, stats)
+    - Explainer / SaaS demo videos
+    - Automated content pipelines
+    
+    Args:
+        composition_id: The Remotion composition to render (e.g., "HelloWorld", "PromoVideo")
+        title_text: Main title text to display in the video
+        subtitle_text: Subtitle or tagline text
+        primary_color: Hex color for branding (e.g., "#FF5733")
+        output_filename: Name of the output MP4 file
+        
+    Returns:
+        str: Absolute path to the generated video file
+    """
+    from app.tools.video import generate_video as remotion_generate
+    import asyncio
+    
+    logger.info(f"Tool call: generate_video(composition={composition_id}, title={title_text})")
+    
+    props = {
+        "titleText": title_text,
+        "subtitleText": subtitle_text,
+        "primaryColor": primary_color
+    }
+    
+    # Remotion is synchronous subprocess, run in executor to not block
+    loop = asyncio.get_event_loop()
+    try:
+        result = await loop.run_in_executor(
+            None,
+            lambda: remotion_generate(
+                composition_id=composition_id,
+                props=props,
+                output_filename=output_filename
+            )
+        )
+        return f"✅ Video generated successfully: {result}"
+    except Exception as e:
+        logger.error(f"Video generation failed: {e}")
+        return f"❌ Video generation failed: {str(e)}"
+

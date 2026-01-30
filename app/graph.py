@@ -1031,10 +1031,10 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
          _knowledge_router = KnowledgeRouter(llms)
     
     # Tools setup
-    from app.agent_tools import generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web
+    from app.agent_tools import generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web, generate_video
     from app.tools.vision import analyze_image
     from app.tools.memory import make_memory_tools
-    _tools = [calc, make_rag_search_tool(rag), generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web, analyze_image]
+    _tools = [calc, make_rag_search_tool(rag), generate_social_content, generate_media_asset, schedule_post, update_image_brief, search_web, analyze_image, generate_video]
     if organic_memory: _tools.extend(make_memory_tools(organic_memory))
     
     g = StateGraph(State)

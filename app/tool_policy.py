@@ -19,7 +19,8 @@ TOOL_POLICY: Dict[str, List[str]] = {
         "generate_media_asset",
         "update_image_brief",
         "analyze_image",
-        "search_web"
+        "search_web",
+        "generate_video"
     ],
     "BRAND_DESIGN_PACKAGE": [
         "generate_media_asset",
@@ -56,8 +57,8 @@ DOMAIN_TOOLS_MAP: Dict[str, List[str]] = {
     "ILLUSTRATION": ["generate_media_asset", "analyze_image"],
     "ECOMMERCE": ["generate_social_content", "generate_media_asset", "schedule_post", "search_web"],
     "SOCIAL_CONTENT": ["generate_social_content", "schedule_post", "search_web", "generate_media_asset"],
-    "ADVERTISING": ["generate_media_asset", "generate_social_content", "search_web"],
-    "VIDEO": ["search_web", "generate_media_asset"], # Video gen tool added
+    "ADVERTISING": ["generate_media_asset", "generate_social_content", "search_web", "generate_video"],
+    "VIDEO": ["search_web", "generate_media_asset", "generate_video"], # Remotion video gen tool
     "PHOTO": ["generate_media_asset", "analyze_image"],
     "WEB": ["generate_media_asset", "search_web"],
     "PRINT": ["generate_media_asset", "search_web"],
