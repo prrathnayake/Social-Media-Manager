@@ -360,8 +360,7 @@ class KnowledgeRouter(BaseProcessor):
                     "user_input": user_input,
                     "rules_context": "\n".join(rules_context)
                 },
-                llms=self.llms,
-                response_format={"type": "json_object"}
+                llms=self.llms
             )
             
             data = self._parse_json(response_msg.content)
@@ -534,6 +533,12 @@ class ControlDecision(BaseProcessor):
                 REQUIRED_KEYS = {"next_node", "execution_mode", "approval_required", "awaiting_user"}
                 ALLOWED_KEYS = REQUIRED_KEYS | {"questions", "missing_fields", "confidence", "reason", "scratch", "skip_nodes", "intent_confirmed", "intent_id", "creative_domain", "job_type", "domain_brief_patch"}
                 
+                # Auto-fill defaults for stability
+                if "awaiting_user" not in data:
+                     data["awaiting_user"] = False
+                if "missing_fields" not in data:
+                     data["missing_fields"] = []
+
                 missing = [k for k in REQUIRED_KEYS if k not in data]
                 if missing:
                     raise ValueError(f"Missing required keys: {missing}")

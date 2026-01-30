@@ -77,13 +77,23 @@ class ScopeGuardian:
                 
             data = json.loads(content.strip())
             
-            # Override: If LLM says OUT_OF_SCOPE but we detected image intent,
-            # upgrade to AMBIGUOUS and ask for social media context
-            if data.get("scope") == "OUT_OF_SCOPE" and is_image_request:
+            # Map new schema ALLOW/BLOCK to system Scope
+            llm_scope = data.get("scope", "BLOCK")
+            mapped_scope = "OUT_OF_SCOPE"  # Default to blocked
+            
+            if llm_scope == "ALLOW":
+                 mapped_scope = "SOCIAL_MEDIA_RELATED"
+            elif llm_scope == "BLOCK":
+                 mapped_scope = "OUT_OF_SCOPE"
+            
+            data["scope"] = mapped_scope
+
+            # Override: If BLOCKED but we detected image intent (safety net),
+            # upgrade to AMBIGUOUS so we don't block valid tasks classified poorly
+            if mapped_scope == "OUT_OF_SCOPE" and is_image_request:
                 logger.info(f"Image intent detected, upgrading from OUT_OF_SCOPE to AMBIGUOUS")
                 data["scope"] = "AMBIGUOUS"
                 data["intent"] = "IMAGE_GENERATION"
-                data["suggested_redirect"] = "What platform is this image for (Instagram, TikTok, LinkedIn)? And what's the purpose (post, ad, story, profile)?"
             
             # Add intent field
             if is_image_request:
@@ -93,12 +103,9 @@ class ScopeGuardian:
             
         except Exception as e:
             logger.error(f"Scope classification failed: {e}")
-            # Fail open (safe) or closed?
-            # User requirement: "Hard guard". So maybe fail to AMBIGUOUS or safe default?
-            # Let's default to SOCIAL_MEDIA_RELATED for greetings/short errors to avoid annoying blocks,
-            # OR strict default. Given "Unrelated work" concern, maybe AMBIGUOUS is safer.
+            # Fail open as per new prompt rules ("fail open, not closed")
             return {
-                "scope": "AMBIGUOUS",
-                "reasoning": "Classification failed due to error.",
+                "scope": "SOCIAL_MEDIA_RELATED",
+                "reasoning": "Classification failed - Fail Open Override.",
                 "suggested_redirect": None
             }

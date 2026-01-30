@@ -791,7 +791,8 @@ async def run_tools_node(state: State) -> State:
 async def rate_memory_node(state: State) -> State:
     """Rate and store organic memories."""
     # Gate: Only rate in EXECUTE mode or when finalizing
-    if state.get("execution_mode") != "EXECUTE":
+    # Gate: Rate in EXECUTE or COLLECTING mode (to capture chitchat)
+    if state.get("execution_mode") not in ["EXECUTE", "COLLECTING"]:
         return state
 
     if not _organic_memory or not _memory_rater:
