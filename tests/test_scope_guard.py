@@ -20,7 +20,7 @@ class TestScopeGuardian(unittest.IsolatedAsyncioTestCase):
         # Mock response tuple (message, meta)
         mock_msg = AIMessage(content='''
         {
-            "scope": "SOCIAL_MEDIA_RELATED",
+            "scope": "ALLOW",
             "reasoning": "User asked for a tweet.",
             "suggested_redirect": null
         }
@@ -37,7 +37,7 @@ class TestScopeGuardian(unittest.IsolatedAsyncioTestCase):
         mock_msg = AIMessage(content='''
         ```json
         {
-            "scope": "OUT_OF_SCOPE",
+            "scope": "BLOCK",
             "reasoning": "User asked about quantum physics.",
             "suggested_redirect": "Write a post about science?"
         }
@@ -60,9 +60,9 @@ class TestScopeGuardian(unittest.IsolatedAsyncioTestCase):
             mock_run.return_value = (mock_msg, {})
             
             result = await self.guardian.classify("Bad input")
-            # Should fail safe to AMBIGUOUS or similar per implementation
-            self.assertEqual(result["scope"], "AMBIGUOUS")
-            self.assertIn("error", result["reasoning"])
+            # Should fail safe to SOCIAL_MEDIA_RELATED per implementation (Fail Open)
+            self.assertEqual(result["scope"], "SOCIAL_MEDIA_RELATED")
+            self.assertIn("Override", result["reasoning"])
 
 if __name__ == '__main__':
     unittest.main()

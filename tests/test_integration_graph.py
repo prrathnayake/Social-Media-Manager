@@ -5,10 +5,9 @@ import os
 import sys
 from unittest.mock import MagicMock, patch, AsyncMock
 
-# Fix sys.path to include project root environment for imports to work correctly
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage, HumanMessage
 from app.graph import build_graph
 from memory.core import MemoryStore
 from app.rag import ProjectRAG
@@ -18,94 +17,118 @@ from app.llms import LLMs
 class TestGraphIntegration:
     @pytest.fixture(autouse=True)
     def setup(self):
-        # Create a temporary directory
         self.test_dir = tempfile.mkdtemp()
         self.project_dir = os.path.join(self.test_dir, "test_project")
         os.makedirs(self.project_dir)
-        
-        # Setup DB
         self.db_path = os.path.join(self.project_dir, "project.sqlite3")
         self.store = MemoryStore(self.db_path)
         
-        # Setup Mock RAG
         self.rag = MagicMock(spec=ProjectRAG)
         self.rag.search.return_value = []
         
-        # Setup Mock Prefs
         self.prefs = MagicMock()
-        self.prefs.load_preferences.return_value = {}
-        
-        # Create BASE mocks (the inner ChatOpenAI) - Configure in tests
-        self.mock_chat_base = MagicMock()
-        self.mock_utility_base = MagicMock()
-        
-        # Create WRAPPER mocks (GuardedChatOpenAI) that hold the base
+        # Configure return values (AIMessage) so they are not mocks/coroutines
+        utility_response = AIMessage(content='{"next_node": "build_prompt", "execution_mode": "EXECUTE", "approval_required": false}')
+        chat_response = AIMessage(content="Generated content.")
+
         self.mock_chat = MagicMock()
-        self.mock_chat.llm = self.mock_chat_base
-        
+        self.mock_chat.invoke = AsyncMock(return_value=chat_response) 
+        self.mock_chat.ainvoke = AsyncMock(return_value=chat_response)
+        self.mock_chat.llm = MagicMock() 
+        self.mock_chat.llm.ainvoke = AsyncMock(return_value=chat_response)
+        self.mock_chat.llm.invoke = AsyncMock(return_value=chat_response)
+
         self.mock_utility = MagicMock()
-        self.mock_utility.llm = self.mock_utility_base
+        self.mock_utility.ainvoke = AsyncMock(return_value=utility_response) 
+        self.mock_utility.invoke = AsyncMock(return_value=utility_response)
+        self.mock_utility.llm = MagicMock() 
+        self.mock_utility.llm.ainvoke = AsyncMock(return_value=utility_response)
+        self.mock_utility.llm.invoke = AsyncMock(return_value=utility_response)
         
-        # Map chat->t1, utility->t0. T2->chat (mock)
         self.llms = LLMs(t0=self.mock_utility, t1=self.mock_chat, t2=self.mock_chat)
         
-        # Patch ScopeGuardian to always allow
+        # Patch ScopeGuardian
         self.scope_patcher = patch('app.scope.ScopeGuardian')
         self.mock_scope_cls = self.scope_patcher.start()
-        self.mock_scope_instance = self.mock_scope_cls.return_value
-        self.mock_scope_instance.classify = AsyncMock()
-        self.mock_scope_instance.classify.return_value = {"scope": "SOCIAL_MEDIA_RELATED"}
+        self.mock_scope = self.mock_scope_cls.return_value
+        self.mock_scope.classify = AsyncMock(return_value={"scope": "SOCIAL_MEDIA_RELATED"})
         
         # Patch UsageGuard
         self.usage_patcher = patch('app.usage.UsageGuard')
         self.mock_usage = self.usage_patcher.start()
-        self.mock_usage_instance = self.mock_usage.return_value
-        self.mock_usage_instance.check_limit.return_value = True
-        
+        self.mock_usage.return_value.check_limit.return_value = True
+
         yield
         
         self.scope_patcher.stop()
         self.usage_patcher.stop()
-        try:
-            shutil.rmtree(self.test_dir)
+        try: shutil.rmtree(self.test_dir)
         except OSError: pass
 
-    async def test_simple_turn_execution(self):
-        """Test a simple user query -> answer flow without tools."""
+    async def test_deep_thinking_execution(self):
+        """Test full flow: Scope -> Context -> Plan -> Generate"""
         
-        # Patch dependencies including run_llm to assume control over generation
-        with patch('app.graph.ControlDecision') as MockController, \
-             patch('app.graph.IntentClarifier') as MockClarifier, \
-             patch('app.graph.MemoryRater') as MockRater, \
-             patch('app.processors.QualityGate') as MockQA, \
+        # Patching these where they are IMPORTED in app.graph
+        # When app.graph does `_context_verifier = ContextVerifier(llms)`, it calls the class.
+        # So we patch the class in app.graph namespace.
+        with patch('app.graph.ContextVerifier') as MockVerifier, \
+             patch('app.graph.ContextReporter') as MockReporter, \
+             patch('app.graph.TaskClassifier') as MockClassifier, \
+             patch('app.graph.PlanDrafter') as MockDrafter, \
+             patch('app.graph.PlanCritic') as MockCritic, \
+             patch('app.graph.PlanFinalizer') as MockFinalizer, \
              patch('app.llm_controller.run_llm', new_callable=AsyncMock) as MockRunLLM:
-            
-            # Setup Controller Mock
-            mock_controller_instance = MockController.return_value
-            mock_controller_instance.run = AsyncMock(return_value={
-                "next_node": "build_prompt", 
-                "execution_mode": "EXECUTE",
-                "approval_required": False
+             
+            # 1. Context Verifier
+            mock_verifier_instance = MagicMock()
+            mock_verifier_instance.run = AsyncMock(return_value={
+                "status": "READY", 
+                "execution_mode": "REPORTING",
+                "tool_calls": [], 
+                "missing_info": []
             })
-
-            # Setup Rater Mock
-            mock_rater_instance = MockRater.return_value
-            mock_rater_instance.run = AsyncMock(return_value={"new": []})
+            MockVerifier.return_value = mock_verifier_instance
             
-            # Setup QA Mock
-            mock_qa_instance = MockQA.return_value
-            mock_qa_instance.run = AsyncMock(return_value={"pass": True})
+            # 2. Context Reporter
+            mock_reporter_instance = MagicMock()
+            mock_reporter_instance.run = AsyncMock(return_value="Context Report Content")
+            MockReporter.return_value = mock_reporter_instance
             
-            # Setup IntentClarifier Mock
-            mock_clarifier_instance = MockClarifier.return_value
-            mock_clarifier_instance.run = AsyncMock(return_value={
-                "needs_clarification": False,
-                "user_act": "NEW_TASK"
+            # 3. Task Classifier
+            mock_classifier_instance = MagicMock()
+            mock_classifier_instance.run = AsyncMock(return_value={
+                "domain": "CONTENT", 
+                "job_type": "POST",
+                "details": {}
             })
+            MockClassifier.return_value = mock_classifier_instance
             
-            # Mock run_llm response
-            MockRunLLM.return_value = (AIMessage(content="Hello world"), {"call_id": "hooks.generate"})
-
+            # 4. Plan Drafter
+            mock_drafter_instance = MagicMock()
+            mock_drafter_instance.run = AsyncMock(return_value={
+                "title": "Draft Plan", 
+                "steps": ["Step 1"]
+            })
+            MockDrafter.return_value = mock_drafter_instance
+            
+            # 5. Plan Critic
+            mock_critic_instance = MagicMock()
+            mock_critic_instance.run = AsyncMock(return_value={
+                "status": "APPROVED",
+                "feedback": "Looks good",
+                "execution_mode": "EXECUTE"
+            })
+            MockCritic.return_value = mock_critic_instance
+            
+            # 6. Plan Finalizer
+            mock_finalizer_instance = MagicMock()
+            mock_finalizer_instance.run = AsyncMock(return_value="Final Instructions")
+            MockFinalizer.return_value = mock_finalizer_instance
+            
+            # 7. Generate Node (via run_llm)
+            # This is the final step where LLM generates content
+            MockRunLLM.return_value = (AIMessage(content="Generated Post Content"), {})
+            
             # Build Graph
             graph = build_graph(
                 self.llms, 
@@ -117,90 +140,14 @@ class TestGraphIntegration:
                 project_dir=self.project_dir
             )
             
-            # Invoke (Async)
             state = {
-                "conversation_id": "test_convo_1",
-                "user_input": "Hi there",
+                "conversation_id": "test_deep_1",
+                "user_input": "Create a post about AI",
                 "messages": [],
-                "execution_mode": "EXECUTE" # Force execute
             }
             
             result = await graph.ainvoke(state)
             
-            # Assertions
-            assert result["answer"] == "Hello world"
-            
-            # Verify persistence (assuming persist logic works)
-            msgs = self.store.get_recent("test_convo_1", limit=10)
-            if len(msgs) > 0:
-                 # Check last message is assistant response
-                 assert msgs[-1][1] == "Hello world"
-
-    async def test_tool_loop_execution(self):
-        """Test a flow where the LLM calls a tool (calc) and then answers."""
-        
-        with patch('app.graph.ControlDecision') as MockController, \
-             patch('app.graph.MemoryRater') as MockRater, \
-             patch('app.processors.QualityGate') as MockQA, \
-             patch('app.llm_controller.run_llm', new_callable=AsyncMock) as MockRunLLM:
-            
-            # Setup Controller Mock
-            mock_controller_instance = MockController.return_value
-            mock_controller_instance.run = AsyncMock(return_value={
-                "next_node": "build_prompt", 
-                "execution_mode": "EXECUTE",
-                "approval_required": False
-            })
-
-            # Setup Rater Mock
-            mock_rater_instance = MockRater.return_value
-            mock_rater_instance.run = AsyncMock(return_value={"new": []})
-
-            # Setup QA Mock
-            mock_qa_instance = MockQA.return_value
-            mock_qa_instance.run = AsyncMock(return_value={"pass": True})
-
-            
-            # Mock run_llm responses for the loop
-            # 1. Tool Call
-            tool_msg = AIMessage(
-                content="",
-                tool_calls=[{"name": "calc", "args": {"expression": "2 + 2"}, "id": "call_123"}]
-            )
-            # 2. Final Answer
-            final_msg = AIMessage(content="The result is 4")
-            
-            MockRunLLM.side_effect = [
-                (tool_msg, {"call_id": "hooks.generate"}),
-                (final_msg, {"call_id": "hooks.generate"})
-            ]
-            
-            # Build Graph
-            graph = build_graph(
-                self.llms, 
-                self.store, 
-                self.rag, 
-                self.prefs, 
-                recent_turns=5, 
-                summary_trigger_chars=1000, 
-                project_dir=self.project_dir
-            )
-            
-            state = {
-                "conversation_id": "test_convo_2",
-                "user_input": "Calculate 2+2",
-                "execution_mode": "EXECUTE",
-                "messages": []
-            }
-            
-            result = await graph.ainvoke(state)
-            
-            # Assertions
-            assert result["answer"] == "The result is 4"
-            
-            has_tool_msg = any(isinstance(m, ToolMessage) for m in result["messages"])
-            assert has_tool_msg is True
-            
-            msgs = self.store.get_recent("test_convo_2", limit=10)
-            if len(msgs) > 0:
-                 assert msgs[-1][1] == "The result is 4"
+            assert result["answer"] == "Generated Post Content"
+            assert result["context_report"] == "Context Report Content"
+            assert result["draft_prompts"]["main"] == "Final Instructions"

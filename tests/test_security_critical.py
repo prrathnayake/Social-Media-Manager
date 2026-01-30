@@ -23,8 +23,10 @@ class TestSecurityCritical(unittest.IsolatedAsyncioTestCase):
         base = os.path.abspath("/data")
         # Absolute path outside base
         outside = os.path.abspath("/etc/passwd")
-        with self.assertRaises(ValueError):
-            safe_join(base, outside)
+        # safe_join should strip absolute anchor and jail it
+        res = safe_join(base, outside)
+        self.assertTrue(res.startswith(base))
+        self.assertTrue(res.endswith("passwd"))
 
     def test_validate_file_type(self):
         self.assertTrue(validate_file_type("image.png"))

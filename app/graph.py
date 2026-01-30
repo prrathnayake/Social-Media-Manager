@@ -24,7 +24,7 @@ from app.logger import get_logger
 from app.events import emit
 from app.processors import (
     PatternExtractor, MemoryRater, ControlDecision, QualityGate,
-    IntentClarifier, needs_intent_clarification
+    IntentClarifier, needs_intent_clarification, FactSynthesizer
 )
 from app.nodes.context import ContextVerifier, ContextReporter # NEW
 from app.nodes.planner import TaskClassifier, PlanDrafter, PlanCritic, PlanFinalizer # NEW
