@@ -1130,7 +1130,7 @@ class CLIAgent:
                     logger.error(f"Failed to load state: {e}")
             
             import asyncio
-            out = asyncio.run(graph.ainvoke(state))
+            out = asyncio.run(graph.ainvoke(state, config={"recursion_limit": 100}))
             
             # Persist State (excluding heavy objects if any, but our state is simple dicts/strings)
             # Filter out non-serializable if needed (messages might be objects? No, TypedDict but LangGraph output dict uses objects?)

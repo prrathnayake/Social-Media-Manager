@@ -146,7 +146,7 @@ class TestGraphIntegration:
                 "messages": [],
             }
             
-            result = await graph.ainvoke(state)
+            result = await graph.ainvoke(state, config={"recursion_limit": 100})
             
             assert result["answer"] == "Generated Post Content"
             assert result["context_report"] == "Context Report Content"
