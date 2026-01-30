@@ -1143,6 +1143,7 @@ class CLIAgent:
                 del save_state["messages"] # Don't duplicate message storage
             
             try:
+                os.makedirs(os.path.dirname(state_path), exist_ok=True)
                 with open(state_path, "w", encoding="utf-8") as f:
                     json.dump(save_state, f, indent=2, default=str)
             except Exception as e:
