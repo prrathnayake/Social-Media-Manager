@@ -35,7 +35,9 @@ def hard_reset():
         "assets",
         ".pytest_cache",
         "build",
-        "dist"
+        "dist",
+        "remotion_video_generator/out",
+        "remotion_video_generator/node_modules"
     ]
 
     print("\n\033[31mStarting Hard Reset...\033[0m")

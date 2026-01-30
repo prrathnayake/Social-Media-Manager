@@ -83,5 +83,6 @@ AGENTS.md
 planning/
 
 # Remotion
+node_modules/
 remotion_video_generator/node_modules/
 remotion_video_generator/out/
