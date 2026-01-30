@@ -26,6 +26,7 @@ These tools are bound to the LLM during the `EXECUTE` phase.
 |-----------|-------------|
 | `generate_social_content` | Creates text captions, tweets, or posts. |
 | `generate_media_asset` | Mock tool (or DALL-E integration) to generate images. |
+| `generate_video` | **NEW** Creates videos using Remotion (React + Node.js). Supports promo videos, animated text, branded clips. Props: `titleText`, `subtitleText`, `primaryColor`. |
 | `schedule_post` | Adds an entry to the scheduling calendar. |
 | `update_image_brief` | Refines the technical specs for image generation. |
 | `search_web` | Performs live internet search using the configured provider. |

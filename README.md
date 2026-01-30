@@ -88,6 +88,7 @@ The agent supports multiple search backends, configurable via `.env`:
 
 ### Toolset
 *   **Vision**: `analyze_image` (GPT-4o Vision) for understanding image assets.
+*   **Video**: `generate_video` (Remotion) for programmatic video creation (promo clips, social videos, animated content).
 *   **Generation**: hooks for `generate_social_content` and `generate_media`.
 *   **Global Knowledge System**: Context-aware injection of static knowledge (Branding, Compliance, Design) via `KnowledgeRouter`.
 *   **Knowledge Governance**: Strict Manifest-driven routing logic (`KNOWLEDGE_MANIFEST.md`) ensuring content safety and conflict resolution.
