@@ -3,7 +3,7 @@ LangGraph orchestration module.
 Defines the agent workflow: retrieve → load memory → respond → persist → summarize.
 """
 from __future__ import annotations
-from typing import TypedDict, List, Tuple, Any, Annotated
+from typing import TypedDict, List, Tuple, Any, Annotated, Optional
 import json
 import os
 import uuid
@@ -44,17 +44,17 @@ class State(TypedDict, total=False):
     user_input: str
     messages: Annotated[List[BaseMessage], add_messages]
     compiled_messages: List[BaseMessage]
-    route: str | None
+    route: Optional[str]
     execution_mode: str
     approval_required: bool
     awaiting_user: bool
     skip_nodes: List[str]
     missing_fields: List[str]
-    plan: dict | None
-    draft_prompts: dict | None
+    plan: Optional[dict]
+    draft_prompts: Optional[dict]
     facts_user: dict
     scratch: dict
-    last_controller_decision: dict | None
+    last_controller_decision: Optional[dict]
     retrieved_docs: str
     organic_memories: str 
     pinned_memories: str
@@ -84,6 +84,7 @@ class State(TypedDict, total=False):
     research_done: bool
     research_attempts: int
     inspiration_done: bool
+    inspiration_done: bool
     clarification_attempts: int
     confidence: float
     intent_id: str
@@ -93,7 +94,7 @@ class State(TypedDict, total=False):
     # --- Creative Domain Taxonomy ---
     creative_domain: str
     domain_confidence: float
-    job_type: str | None
+    job_type: Optional[str]
     domain_brief: dict
     domain_missing_fields: List[str]
 
@@ -159,7 +160,7 @@ INTENT_KEYWORDS = {
     "BRAND_DESIGN_PACKAGE": {"brand kit", "design package", "branding", "logo", "brand identity"}
 }
 
-def detect_intent_from_keywords(text: str) -> str | None:
+def detect_intent_from_keywords(text: str) -> Optional[str]:
     text_lower = text.lower()
     for intent, keywords in INTENT_KEYWORDS.items():
         if any(kw in text_lower for kw in keywords): return intent
