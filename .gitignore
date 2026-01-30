@@ -79,3 +79,9 @@ debug_*.txt
 
 # codex agent files
 AGENTS.md
+
+planning/
+
+# Remotion
+remotion_video_generator/node_modules/
+remotion_video_generator/out/

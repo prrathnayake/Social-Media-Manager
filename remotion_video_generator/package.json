@@ -1,0 +1,21 @@
+{
+    "name": "remotion-video-generator",
+    "version": "1.0.0",
+    "description": "Programmatic video generation for Social Media Manager",
+    "scripts": {
+        "start": "remotion preview src/Root.tsx",
+        "build": "remotion render src/Root.tsx HelloWorld out/video.mp4",
+        "test": "echo \"Error: no test specified\" && exit 1"
+    },
+    "dependencies": {
+        "react": "^18.0.0",
+        "react-dom": "^18.0.0",
+        "remotion": "4.0.414"
+    },
+    "devDependencies": {
+        "@remotion/cli": "4.0.414",
+        "@types/react": "^18.0.0",
+        "@types/web": "^0.0.86",
+        "typescript": "^5.0.0"
+    }
+}

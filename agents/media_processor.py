@@ -28,4 +28,21 @@ class MediaProcessor:
                 logger.error(f"Error generating image: {e}")
                 return "Error generating image"
         
+        elif media_type.lower() == "video":
+            # Call Remotion tool
+            from app.tools.video import generate_video
+            try:
+                # Map prompt to props implicitly for now
+                # In a real scenario, we'd want more structured props from the LLM
+                props = {
+                    "title": prompt[:30], # extract title
+                    "subtitle": prompt[30:100], # extract subtitle
+                    "color": "#ff0000" # default
+                }
+                result_path = generate_video(props=props)
+                return result_path
+            except Exception as e:
+                logger.error(f"Error generating video: {e}")
+                return f"Error generating video: {e}"
+
         return f"Unsupported media type: {media_type}"

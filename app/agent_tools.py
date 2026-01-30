@@ -99,6 +99,7 @@ async def generate_media_asset(
     scene: str,
     style: str,
     aspect_ratio: str,
+    media_type: str = "image",
     lighting: str = "balanced",
     camera: str = "standard",
     must_keep: str = "",
@@ -114,6 +115,7 @@ async def generate_media_asset(
         scene: Location and background details.
         style: Artistic style (e.g., "cinematic", "photorealistic", "illustration").
         aspect_ratio: Format (e.g., "1:1", "16:9", "9:16").
+        media_type: "image" or "video" (default: "image").
         lighting: Lighting conditions (optional).
         camera: Camera angle/lens (optional).
         must_keep: Specific elements to include (brand colors, logos).
@@ -185,11 +187,11 @@ async def generate_media_asset(
         if must_keep: final_prompt += f" Must keep: {must_keep}."
         if must_avoid: final_prompt += f" Must avoid: {must_avoid}."
 
-    logger.info(f"Tool call: generate_media_asset(subject={subject}, style={style})")
+    logger.info(f"Tool call: generate_media_asset(subject={subject}, style={style}, type={media_type})")
     # media_proc is synchronous? If so, it might block event loop.
     # But if media_proc uses requests, it IS blocking. 
     # Ideally should thread it, but for now we accept it.
-    return media_proc.generate_media(final_prompt, "image", aspect_ratio=aspect_ratio)
+    return media_proc.generate_media(final_prompt, media_type, aspect_ratio=aspect_ratio)
 
 @tool
 def update_image_brief(

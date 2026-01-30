@@ -57,7 +57,7 @@ DOMAIN_TOOLS_MAP: Dict[str, List[str]] = {
     "ECOMMERCE": ["generate_social_content", "generate_media_asset", "schedule_post", "search_web"],
     "SOCIAL_CONTENT": ["generate_social_content", "schedule_post", "search_web", "generate_media_asset"],
     "ADVERTISING": ["generate_media_asset", "generate_social_content", "search_web"],
-    "VIDEO": ["search_web"], # No video gen tools yet
+    "VIDEO": ["search_web", "generate_media_asset"], # Video gen tool added
     "PHOTO": ["generate_media_asset", "analyze_image"],
     "WEB": ["generate_media_asset", "search_web"],
     "PRINT": ["generate_media_asset", "search_web"],
