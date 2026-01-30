@@ -1,0 +1,63 @@
+from __future__ import annotations
+from typing import Dict, Any, List
+from app.processors import BaseProcessor
+from app.llm_controller import run_llm
+from app.logger import get_logger
+
+logger = get_logger()
+
+class TaskClassifier(BaseProcessor):
+    """Decide domain/task type from report."""
+    async def run(self, context_report: str) -> Dict[str, Any]:
+        resp, _ = await run_llm(
+            call_id="planning_loop.classify",
+            variables={"context_report": context_report},
+            llms=self.llms
+        )
+        return self._parse_json(resp.content)
+
+class PlanDrafter(BaseProcessor):
+    """Create initial plan."""
+    async def run(self, context_report: str, domain: str, job_type: str) -> Dict[str, Any]:
+        resp, _ = await run_llm(
+            call_id="planning_loop.draft",
+            variables={
+                "context_report": context_report,
+                "domain": domain,
+                "job_type": job_type
+            },
+            llms=self.llms
+        )
+        payload = self._parse_json(resp.content)
+        # Ensure it has a steps list
+        if "steps" not in payload: payload["steps"] = []
+        return payload
+
+class PlanCritic(BaseProcessor):
+    """Review plan, optionally requesting revision."""
+    async def run(self, current_plan: Dict, context_report: str, internal_feedback: List[str]) -> Dict[str, Any]:
+        import json
+        resp, _ = await run_llm(
+            call_id="planning_loop.critic",
+            variables={
+                "current_plan": json.dumps(current_plan, indent=2),
+                "context_report": context_report,
+                "internal_feedback": "\n".join(internal_feedback) if internal_feedback else "None"
+            },
+            llms=self.llms
+        )
+        return self._parse_json(resp.content)
+
+class PlanFinalizer(BaseProcessor):
+    """Format final instructions for generation."""
+    async def run(self, current_plan: Dict, context_report: str) -> str:
+        import json
+        resp, _ = await run_llm(
+            call_id="planning_loop.finalize",
+            variables={
+                "current_plan": json.dumps(current_plan, indent=2),
+                "context_report": context_report
+            },
+            llms=self.llms
+        )
+        return resp.content

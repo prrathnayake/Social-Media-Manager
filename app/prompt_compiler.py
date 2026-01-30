@@ -149,18 +149,53 @@ class PromptRegistry:
         ))
 
         # --- PIPELINE GATES & PROCESSORS (Utility) ---
+        # --- CONTEXT LOOP (Deep Thinking) ---
         self.register(PromptSpec(
-            call_id="pipeline.research_gate",
-            blocks=["default/pipeline/gates.research.md"],
-            required_vars=["user_input", "context"],
-            context_policy=ContextPolicy.minimal(), 
+            call_id="context_loop.verify_context",
+            blocks=["default/context_loop/verify.md"],
+            required_vars=["user_input", "gathered_data"],
+            context_policy=ContextPolicy.minimal(),
             model_role="utility"
         ))
 
         self.register(PromptSpec(
-            call_id="pipeline.inspiration_gate",
-            blocks=["default/pipeline/gates.inspiration.md"],
-            required_vars=["user_input", "context"],
+            call_id="context_loop.finalize_context",
+            blocks=["default/context_loop/finalize.md"],
+            required_vars=["user_input", "gathered_data", "memories"],
+            context_policy=ContextPolicy.minimal(),
+            model_role="utility"
+        ))
+
+        # --- PLANNING LOOP (Deep Thinking) ---
+        self.register(PromptSpec(
+            call_id="planning_loop.classify",
+            blocks=["default/planning_loop/classify.md"],
+            required_vars=["context_report"],
+            context_policy=ContextPolicy.minimal(),
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
+            call_id="planning_loop.draft",
+            blocks=["default/planning_loop/draft.md"],
+            required_vars=["context_report", "domain", "job_type"],
+            context_policy=ContextPolicy.minimal(),
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
+            call_id="planning_loop.critic",
+            blocks=["default/planning_loop/critic.md"],
+            required_vars=["current_plan", "context_report", "internal_feedback"],
+            context_policy=ContextPolicy.minimal(),
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
+            call_id="planning_loop.finalize",
+            blocks=["default/planning_loop/finalize.md"],
+            required_vars=["current_plan", "context_report"],
+            context_policy=ContextPolicy.minimal(),
             model_role="utility"
         ))
 

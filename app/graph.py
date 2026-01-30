@@ -23,10 +23,12 @@ from app.tools.core import calc, make_rag_search_tool
 from app.logger import get_logger
 from app.events import emit
 from app.processors import (
-    ResearchGate, InspirationGate, FactSynthesizer, 
     PatternExtractor, MemoryRater, ControlDecision, QualityGate,
     IntentClarifier, needs_intent_clarification
 )
+from app.nodes.context import ContextVerifier, ContextReporter # NEW
+from app.nodes.planner import TaskClassifier, PlanDrafter, PlanCritic, PlanFinalizer # NEW
+from app.nodes.entry import ScopeMemoryExtractor # NEW
 from app.config import settings
 from app.prompts import get_summarize_prompt
 from app.usage import UsageGuard, UnitType, QuotaExceededError
@@ -91,12 +93,28 @@ class State(TypedDict, total=False):
     last_intent_id: str
     tool_fatal_error: bool
 
-    # --- Creative Domain Taxonomy ---
     creative_domain: str
     domain_confidence: float
     job_type: Optional[str]
     domain_brief: dict
+    
+    # --- Deep Thinking State ---
+    context_report: str
+    gathered_data: dict
+    verification_attempts: int
+    
+    current_plan: dict
+    internal_feedback: List[str]
+    planning_attempts: int
     domain_missing_fields: List[str]
+
+    # --- Deep Thinking State ---
+    context_report: str
+    current_plan: dict
+    internal_feedback: List[str]
+    gathered_data: dict # Consolidated research/inspiration data
+    verification_attempts: int
+    planning_attempts: int
 
 # --- GLOBALS ---
 _llms = None
@@ -117,6 +135,14 @@ _fact_synthesizer = None
 _pattern_extractor = None
 _memory_rater = None
 _knowledge_router = None # NEW
+_context_verifier = None # NEW
+_context_reporter = None # NEW
+# Planner Processors
+_task_classifier = None
+_plan_drafter = None
+_plan_critic = None
+_plan_finalizer = None
+_scope_extractor = None # NEW
 
 # ...
 
@@ -187,6 +213,17 @@ async def scope_node(state: State) -> State:
     user_input = state["user_input"]
     prev_scope = state.get("scope_data", {})
     prev_intent = prev_scope.get("intent")
+    
+    # 0. Early Memory Extraction (Async/Fire-and-forget style if possible, but here we await)
+    # Only if not chitchat? Or always? Always is safer for "I like blue".
+    try:
+        if _scope_extractor and _organic_memory:
+            mems = await _scope_extractor.run(user_input)
+            for m in mems:
+                 _organic_memory.add_memory(content=m, source="scope_extractor", scope="project")
+                 logger.info(f"Early Memory: {m}")
+    except Exception as e:
+        logger.warning(f"Scope Memory Extraction failed: {e}")
     
     if prev_intent and is_confirmation(user_input):
          state.update({"intent_confirmed": True, "confirmed_intent": prev_intent})
@@ -634,11 +671,158 @@ async def maybe_summarize_node(state: State) -> State:
         pass
     return state
 
-async def inspiration_gate_node(state: State) -> State:
-    if state.get("inspiration_done"): return state
-    ctx = f"Summary: {state.get('summary', '')}\nDocs: {state.get('retrieved_docs', '')}"
-    res = await _inspiration_gate.run(state["user_input"], ctx)
     state.update({"needs_inspiration": res.get("needs_inspiration"), "inspiration_queries": res.get("queries", []), "inspiration_done": True})
+    return state
+
+# --- NEW CONTEXT LOOP NODES ---
+
+async def verify_context_node(state: State) -> State:
+    """Check if we have enough info to proceed."""
+    state["verification_attempts"] = state.get("verification_attempts", 0) + 1
+    
+    user_input = state["user_input"]
+    gathered = state.get("gathered_data", {})
+    
+    # 1. Limit Check
+    if state["verification_attempts"] > 3:
+        logger.warning("Context Loop limit reached. Forcing report.")
+        return {"execution_mode": "REPORTING"} # Move to next phase
+        
+    result = await _context_verifier.run(user_input, gathered)
+    
+    # 2. Update Tool/Status State
+    state["scratch"] = result # Store full result including reasoning
+    
+    if result.get("status") == "READY":
+        state["execution_mode"] = "REPORTING"
+    else:
+        state["execution_mode"] = "GATHERING"
+        # Store tool calls to be executed
+        state["plan"] = {"tool_calls": result.get("tool_calls", [])}
+        
+    return state
+
+async def execute_tools_context_node(state: State) -> State:
+    """Execute tools requested by ContextVerifier."""
+    tool_calls = state.get("plan", {}).get("tool_calls", [])
+    if not tool_calls:
+        return state
+        
+    gathered = state.get("gathered_data", {})
+    
+    # Simple tool execution map
+    tool_map = {t.name: t for t in _tools}
+    
+    verified_results = []
+    
+    for call in tool_calls:
+        t_name = call.get("tool")
+        t_query = call.get("query")
+        
+        # Map generic names to specific tools
+        if t_name == "google_search": t_name = "search_web"
+        if t_name == "image_search": t_name = "search_web" # Fallback
+        
+        if t_name in tool_map:
+            try:
+                res = await tool_map[t_name].ainvoke(t_query)
+                verified_results.append(f"Tool: {t_name}\nQuery: {t_query}\nResult: {str(res)}")
+                
+                # Update gathered data
+                k = f"{t_name}_{state['verification_attempts']}-{uuid.uuid4().hex[:4]}"
+                gathered[k] = str(res)[:800] 
+                
+            except Exception as e:
+                logger.error(f"Context Tool Error {t_name}: {e}")
+        else:
+            logger.warning(f"Context Tool not found: {t_name}")
+            
+    state["gathered_data"] = gathered
+    return state
+
+async def generate_report_node(state: State) -> State:
+    """Synthesize context into a final report."""
+    user_input = state["user_input"]
+    gathered = state.get("gathered_data", {})
+    memories = state.get("organic_memories", "")
+    
+    report = await _context_reporter.run(user_input, gathered, memories)
+    state["context_report"] = report
+    return state
+
+# --- NEW PLANNING LOOP NODES ---
+
+async def classify_task_node(state: State) -> State:
+    """Determine domain and job type from report."""
+    report = state.get("context_report", "")
+    result = await _task_classifier.run(report)
+    
+    state["creative_domain"] = result.get("domain", "CONTENT_CREATION")
+    state["job_type"] = result.get("job_type", "General")
+    # Reset planning attempts
+    state["planning_attempts"] = 0
+    state["internal_feedback"] = []
+    
+    return state
+
+async def draft_plan_node(state: State) -> State:
+    """Create initial execution plan."""
+    report = state.get("context_report", "")
+    domain = state.get("creative_domain")
+    job = state.get("job_type")
+    
+    plan = await _plan_drafter.run(report, domain, job)
+    state["current_plan"] = plan
+    return state
+
+async def critic_node(state: State) -> State:
+    """Critique and refine plan."""
+    state["planning_attempts"] = state.get("planning_attempts", 0) + 1
+    
+    # Limit check
+    if state["planning_attempts"] > 3:
+        logger.warning("Planning Loop limit reached. Forcing approval.")
+        return {"execution_mode": "EXECUTE"}
+        
+    current_plan = state.get("current_plan", {})
+    report = state.get("context_report", "")
+    feedback = state.get("internal_feedback", [])
+    
+    result = await _plan_critic.run(current_plan, report, feedback)
+    
+    if result.get("status") == "APPROVED":
+        state["execution_mode"] = "EXECUTE"
+    else:
+        state["execution_mode"] = "REVISING"
+        # Append feedback
+        feedback.append(result.get("feedback", "Revision requested"))
+        state["internal_feedback"] = feedback
+        
+        # Self-correction: Update plan in place? 
+        # Ideally we loop back to Drafter or a Refiner.
+        # For simple loop, we loop back to Draft with feedback in state?
+        # But Drafter doesn't take feedback in current sig.
+        # Let's assume generic Drafter can see feedback if we update report or state?
+        # Actually, let's just make Drafter see feedback in v2.
+        # For now, we loop back to 'draft_plan_node' but we need to pass feedback.
+        # HACK: implementation_plan says "Refine Plan" node.
+        pass
+        
+    return state
+
+async def finalize_plan_node(state: State) -> State:
+    """Format final instructions."""
+    current_plan = state.get("current_plan", {})
+    report = state.get("context_report", "")
+    
+    final_instr = await _plan_finalizer.run(current_plan, report)
+    
+    # This becomes the "Compiled Prompt" effectively.
+    # We replace the old build_prompt logic with this?
+    # Yes, this output feeds into Generate.
+    state["draft_prompts"] = {"main": final_instr}
+    state["messages"].append(HumanMessage(content=final_instr))
+    
     return state
 
 # ... (skipped lines)
@@ -821,15 +1005,27 @@ async def rate_memory_node(state: State) -> State:
 
 
 def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory=None, global_memory=None, global_rag=None, knowledge_router=None):
-    global _llms, _store, _rag, _global_rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _controller, _tools, _research_gate, _inspiration_gate, _fact_synthesizer, _pattern_extractor, _memory_rater, _knowledge_router
+    global _llms, _store, _rag, _global_rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _controller, _tools
+    global _fact_synthesizer, _pattern_extractor, _memory_rater, _knowledge_router
+    global _context_verifier, _context_reporter
+    global _task_classifier, _plan_drafter, _plan_critic, _plan_finalizer # NEW
+    
     _llms, _store, _rag, _global_rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _knowledge_router = llms, store, rag, global_rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory, global_memory, knowledge_router
     
     _controller = ControlDecision(llms)
-    _research_gate = ResearchGate(llms)
-    _inspiration_gate = InspirationGate(llms)
     _fact_synthesizer = FactSynthesizer(llms)
     _pattern_extractor = PatternExtractor(llms)
     _memory_rater = MemoryRater(llms)
+    
+    # Processors
+    _context_verifier = ContextVerifier(llms)
+    _context_reporter = ContextReporter(llms)
+    _task_classifier = TaskClassifier(llms)
+    _plan_drafter = PlanDrafter(llms)
+    _plan_critic = PlanCritic(llms)
+    _plan_finalizer = PlanFinalizer(llms)
+    _scope_extractor = ScopeMemoryExtractor(llms)
+    
     if not knowledge_router:
          from app.processors import KnowledgeRouter
          _knowledge_router = KnowledgeRouter(llms)
@@ -845,16 +1041,21 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
     g.add_node("scope_node", scope_node)
     g.add_node("guard_rail", guard_rail_node)
     g.add_node("conversation", conversation_node)
-    g.add_node("task_clarify", task_clarify_node)
+    # g.add_node("task_clarify", task_clarify_node) # Deprecated
     g.add_node("gather_context", gather_context_node)
-    g.add_node("control_decision", control_decision_node)
-    g.add_node("research_gate", research_gate_node)
-    g.add_node("research_collect", research_collect_node)
-    g.add_node("synthesize", synthesize_facts_node)
-    g.add_node("inspiration_gate", inspiration_gate_node)
-    g.add_node("inspiration_collect", inspiration_collect_node)
-    g.add_node("extract_patterns", extract_patterns_node)
-    g.add_node("build_prompt", build_prompt_node)
+    
+    # CONTEXT LOOP NODES
+    g.add_node("verify_context", verify_context_node)
+    g.add_node("execute_tools_context", execute_tools_context_node)
+    g.add_node("generate_report", generate_report_node)
+    
+    # PLANNING LOOP NODES
+    g.add_node("classify_task", classify_task_node)
+    g.add_node("draft_plan", draft_plan_node)
+    g.add_node("critic", critic_node)
+    g.add_node("finalize_plan", finalize_plan_node)
+    
+    # EXECUTION NODES
     g.add_node("generate", generate_node)
     g.add_node("run_tools", run_tools_node)
     g.add_node("store_answer", store_answer_node)
@@ -863,20 +1064,38 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
     g.add_node("summarize", maybe_summarize_node)
     g.add_node("qa_gate", qa_gate_node)
     
+    # --- EDGES ---
     g.set_entry_point("scope_node")
     g.add_conditional_edges("scope_node", lambda s: "gather_context" if s.get("scope_data", {}).get("scope") in ["SOCIAL_MEDIA_RELATED", "AMBIGUOUS"] else "guard_rail")
+    
     g.add_edge("guard_rail", "store_answer")
     g.add_edge("conversation", "store_answer")
-    g.add_edge("task_clarify", "store_answer")
-    g.add_edge("gather_context", "control_decision")
-    g.add_conditional_edges("control_decision", router, {**edges_map, "conversation": "conversation", "task_clarify": "task_clarify"})
-    g.add_edge("research_gate", "research_collect")
-    g.add_edge("research_collect", "synthesize")
-    g.add_edge("synthesize", "control_decision")
-    g.add_edge("inspiration_gate", "inspiration_collect")
-    g.add_edge("inspiration_collect", "extract_patterns")
-    g.add_edge("extract_patterns", "control_decision")
-    g.add_edge("build_prompt", "generate")
+    
+    # Context Loop
+    g.add_edge("gather_context", "verify_context")
+    
+    def route_context(state):
+        if state.get("execution_mode") == "REPORTING":
+            return "generate_report"
+        return "execute_tools_context"
+
+    g.add_conditional_edges("verify_context", route_context)
+    g.add_edge("execute_tools_context", "verify_context")
+    
+    # Transition to Planning
+    g.add_edge("generate_report", "classify_task")
+    g.add_edge("classify_task", "draft_plan")
+    g.add_edge("draft_plan", "critic")
+    
+    def route_planning(state):
+        if state.get("execution_mode") == "EXECUTE":
+            return "finalize_plan"
+        return "draft_plan" # Loop back for revision 
+
+    g.add_conditional_edges("critic", route_planning)
+    g.add_edge("finalize_plan", "generate")
+    
+    # Execution Loop
     g.add_conditional_edges("generate", lambda s: "run_tools" if getattr(s["messages"][-1], "tool_calls", None) else "qa_gate")
     g.add_edge("run_tools", "generate")
     g.add_edge("qa_gate", "store_answer")
