@@ -41,6 +41,7 @@ ENV/
 # Logs
 logs/
 *.log
+runs/
 
 # Project data (user-specific)
 data/
