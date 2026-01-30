@@ -20,14 +20,19 @@ The SMA is not a simple "prompt wrapper." It is a **deterministic state machine*
 
 The project uses **LangGraph** to manage conversational state and logic branching.
 
-### The "Traffic Light" State Machine
-The agent operates in three distinct modes, visualized as a Traffic Light:
+### The "Deep Thinking" Pipeline
+The agent operates in three distinct phases of cognition:
 
-| Mode | Light | Goal | Logic |
-| :--- | :--- | :--- | :--- |
-| **COLLECTING** | 🔴 Red | Gather context. | Agent can search and ask questions, but **cannot** run tools. |
-| **PROPOSE** | 🟡 Yellow | User Review. | Agent presents a plan and waits for a "Confirm"/ "Go ahead" signal. |
-| **EXECUTE** | 🟢 Green | Production. | Once "latched," the graph follows a linear, non-branching pipeline. |
+| Phase | Goal | Logic |
+| :--- | :--- | :--- |
+| **I. CONTEXT** | Gather Information | Loop `verify` -> `tool` until information is sufficient. Prevents "hallucinating constraints". |
+| **II. PLANNING** | Design Approach | Iterative `draft` -> `critic` -> `refine` loop to ensure high-quality output. |
+| **III. EXECUTE** | Perform Action | Linear execution of the finalized plan. |
+
+### Autonomous Loops
+Unlike simple chains, the SMA uses conditional loops:
+1.  **Context Loop**: Automatically asks finding questions or searches the web if the user request is vague (e.g., "Post about this image" -> *Analyses image* -> *See's brand logo* -> *Searches brand voice*).
+2.  **Planning Loop**: If the `PlanCritic` detects a safety violation or logical gap, it sends the planner back to the drawing board automatically.
 
 ### Latching Mechanism
 Once a user confirms a plan, the `intent_confirmed` flag is set to `True`. The **Router** (`app/graph.py`) uses this to "lock" the agent into the execution pipeline, preventing the LLM from trying to ask more questions during the action phase.

@@ -44,9 +44,11 @@ The `tests/` directory is organized by feature area:
 
 | File | Focus Area | Key Checks |
 |------|------------|------------|
-| `test_workflow.py` | **Core Logic** | Verifies the "Traffic Light" State Machine components. |
-| `test_integration_graph.py` | **Integration** | **CRITICAL**. Simulates end-to-end conversation flows through the actual Graph nodes, ensuring all components wire together correctly. |
-| `test_controller_retry.py`  | **Controller** | Verifies the `ControlDecision` logic, including strictly typed schema validation and retry mechanisms for malformed LLM responses. |
+| `test_workflow.py` | **Core Logic** | Verifies state machine transitions and triggers. |
+| `test_context_loop.py` | **Context Loop** | Unit tests for `ContextVerifier`, `ExecuteTools`, and `ContextReporter`. |
+| `test_planning_loop.py` | **Planning Loop** | Unit tests for `PlanDrafter`, `PlanCritic`, and `PlanFinalizer`. |
+| `test_integration_graph.py` | **Integration** | **CRITICAL**. Simulates end-to-end Deep Thinking flow (Context -> Plan -> Execute) through the actual Graph nodes. |
+| `test_controller_retry.py`  | **Controller** | Verifies retry mechanisms for malformed LLM responses. |
 | `test_memory_gates.py` | **Memory** | Checks the `MemoryRater`'s allowlists and blocklists, including the strict `confidence >= 1.0` threshold. |
 | `test_tool_security.py` | **Security** | Verifies Layer 2 tool security, ensuring tools are blocked in restricted domains or modes. |
 | `test_security_critical.py` | **Security** | Verifies `safe_join` blocks path traversal (`../../`). Checks `ScopeGuardian` rejections. |

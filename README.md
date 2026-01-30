@@ -13,23 +13,31 @@ A production-grade, autonomous AI agent built with **LangGraph**. It features a 
 
 The agent operates on a **LangGraph** orchestration layer, defining a strict state machine that governs behavior.
 
-### 1. The "Traffic Light" State Machine
-To prevent infinite loops and ensure reliability, the workflow follows a strict tri-state logic:
+## 🏗️ Architecture
 
-1.  🔴 **Collecting (COLLECTING)**:
-    *   **Goal**: Gather context, preferences, and requirements.
-    *   **Allowed Nodes**: `research_gate`, `inspiration_gate`, `store_answer`.
-    *   **Behavior**: The agent asks clarifying questions or runs loop-controlled research tasks. It *cannot* execute tools in this state.
+The agent operates on a **Deep Thinking** architecture (Context -> Plan -> Execute), designed for autonomous problem solving rather than simple chat-response.
 
-2.  🟡 **Proposing (PROPOSE)**:
-    *   **Goal**: Present a plan for user review.
-    *   **Allowed Nodes**: `store_answer` (for presenting plan).
-    *   **Behavior**: The agent synthesizes gathered info into a concrete plan. It waits for user approval.
+### 1. The Deep Thinking Loop
+To handle complex tasks effectively, the workflow follows a multi-phase cognitive process:
 
-3.  🟢 **Executing (EXECUTE)**:
-    *   **Goal**: Perform the work (Generate, Call Tools, Save).
-    *   **Allowed Nodes**: `build_prompt` -> `generate` -> `run_tools` -> `persist`.
-    *   **Behavior**: Once intent is **latched** (confirmed by user), the system overrides the LLM controller and forces a linear execution pipeline. Backtracking is disabled until completion.
+1.  🔴 **Context Loop (GATHERING)**:
+    *   **Goal**: Autonomously gather all necessary information before attempting a task.
+    *   **Nodes**: `verify_context` -> `execute_tools_context` -> `verify_context`.
+    *   **Behavior**: The agent loops efficiently, executing tools (Search, Vision) until the `ContextVerifier` is satisfied. It produces a **Context Report**.
+
+2.  🟡 **Planning Loop (PLANNING)**:
+    *   **Goal**: rigorous planning and self-correction.
+    *   **Nodes**: `classify_task` -> `draft_plan` -> `critic` -> `finalize_plan`.
+    *   **Behavior**:
+        *   **Classify**: Identifies the domain (Content, Branding, Strategy).
+        *   **Draft**: Creates an initial step-by-step plan.
+        *   **Critic**: An internal adversarial step to find flaws or missing angles.
+        *   **Finalize**: Produces the master blueprint for execution.
+
+3.  🟢 **Execution Phase (EXECUTE)**:
+    *   **Goal**: Perform the work with high precision using the plan.
+    *   **Nodes**: `generate` -> `run_tools` -> `persist`.
+    *   **Behavior**: The agent executes the finalized plan using the gathered context, ensuring output matches the verified requirements.
 
 ### 2. Core Components
 

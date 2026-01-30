@@ -1,54 +1,54 @@
 # Core Workflow & State Machine
-
-The heart of the agent is a **LangGraph** workflow that enforces a strict "Traffic Light" state machine. This design prevents infinite loops ("Research Spirals") and ensures the agent commits to actions deterministically.
-
-## 1. The "Traffic Light" State Machine
-
-### 🔴 COLLECTING
-*   **Status**: "I am listening."
-*   **Purpose**: Understanding the user's intent.
-*   **Behavior**:
-    *   The agent asks clarifying questions or proposes research.
-    *   It **CANNOT** run execution tools (image gen, social posting).
-*   **Transitions**:
-    *   To **PROPOSE** (Yellow) when sufficient info is gathered.
-    *   Stays in **COLLECTING** if user asks for changes/stops.
-    *   Allowed Nodes: `inspiration_gate`, `research_gate`.
-
-### 🟡 PROPOSING
-*   **Status**: "I have a plan."
-*   **Purpose**: Getting user sign-off.
-*   **Behavior**:
-    *   The agent presents a structured plan.
-    *   It waits for a "Confirm" or "Go ahead" signal.
-*   **Transitions**:
-    *   To **EXECUTE** (Green) if user confirms.
-    *   Back to **COLLECTING** (Red) if user rejects/modifies.
-
-### 🟢 EXECUTING (The "Pipeline")
-*   **Status**: "I am doing it."
-*   **Purpose**: Action.
-*   **Behavior**:
-    *   **Linear Pipeline**: Once entered, the graph flows: `build_prompt` -> `generate` -> `run_tools` -> `persist`.
-    *   **Gateway**: All LLM interactions are routed through `app/llm_controller.py:run_llm`.
-    *   **Async execution**: The entire pipeline is asynchronous, allowing non-blocking I/O.
-    *   **Overrides**: The Router (`app/graph.py`) forces this path and ignores LLM attempts to "ask questions" during this phase.
-    *   **Latching**: The `intent_confirmed` flag is latched to `True` to prevent backtracking until the action is complete.
-
-## 2. Graph Nodes (`app/graph.py`)
-
-All graph nodes are `async def` functions, orchestrated by LangGraph's `ainvoke`.
-
-*   **`scope_node`**: Entry point. Calls `ScopeGuardian` via `run_llm` to classify intent.
-*   **`greeting_router`**: Fast-path for "Hello".
-*   **`control_decision`**: The Brain. Calls `run_llm` to decide state transition (Red/Yellow/Green).
-*   **`research_gate`**: Performs web search for context (Collecting phase).
-*   **`inspiration_gate`**: Looks for design patterns/styles (Collecting phase).
-*   **`research_collect_node`**: Fetches research in parallel using `asyncio.gather` and `search_web.ainvoke`.
-*   **`build_prompt`**: Constructs the final prompt for the generation tool.
-*   **`generate`**: Final LLM call via the `run_llm` gateway, supporting dynamic tool binding.
-*   **`run_tools`**: Executes tools asynchronously (e.g., `await selected_tool.ainvoke(args)`).
-*   **`rate_memory`**: Post-execution extraction of facts via `run_llm`.
-
+ 
+The heart of the agent is a **Deep Thinking** workflow powered by **LangGraph**. Unlike simple chatbots, this agent "Thinks" (Gathers & Plans) before it "Speaks" (Executes), ensuring high-reliability outputs for complex tasks.
+ 
+## 1. The Deep Thinking Model
+ 
+### 🔴 Phase 1: Context Gathering (The "Research Loop")
+*   **Goal**: Ensure the agent has sufficient information *before* starting.
+*   **Logic**:
+    *   **Verify**: The `ContextVerifier` node analyzes the user request against known data.
+    *   **Loop**: If data is missing (e.g., "What is the client's hex code?"), it loops into `execute_tools_context`.
+    *   **Exit**: Once verified, it generates a structure `Context Report`.
+*   **Nodes**: `verify_context` -> `execute_tools_context` -> `generate_report`.
+ 
+### 🟡 Phase 2: Planning (The "Reasoning Loop")
+*   **Goal**: Create a robust plan of action, self-corrected before execution.
+*   **Logic**:
+    *   **Classify**: Determines the creative domain (e.g. `Branding`, `Social Media`, `Crisis Comms`).
+    *   **Draft**: Creates V1 of the plan.
+    *   **Critique**: The `PlanCritic` reviews V1 for safety, completeness, and alignment.
+    *   **Refine**: If rejected, the plan is revised.
+    *   **Finalize**: Produces the final instruction set.
+*   **Nodes**: `classify_task` -> `draft_plan` -> `critic` -> `finalize_plan`.
+ 
+### 🟢 Phase 3: Execution (The "Pipeline")
+*   **Goal**: Execute the approved plan.
+*   **Logic**:
+    *   The LLM is now given the `Context Report` and `Final Plan`.
+    *   It executes tools (Image Gen, Posting, etc.) linearly.
+    *   Deviations are minimized because the "Thinking" is already done.
+*   **Nodes**: `generate` -> `run_tools` -> `persist`.
+ 
+ 
+## 2. Graph Nodes Reference
+ 
+| Node Name | Function | Phase |
+| :--- | :--- | :--- |
+| **`scope_node`** | Classifies intent (Social Media vs. Off-topic). Entry point. | Entry |
+| **`verify_context`** | Checks if gathered data meets requirements. | Context |
+| **`execute_tools_context`** | Runs search/vision tools to gather missing data. | Context |
+| **`generate_report`** | Synthesizes findings into a context object. | Context |
+| **`classify_task`** | Determines the job type and domain. | Planning |
+| **`draft_plan`** | Writes the initial execution steps. | Planning |
+| **`critic`** | Adversarial review of the plan. | Planning |
+| **`finalize_plan`** | Outputs the final prompt/instructions. | Planning |
+| **`generate`** | Produces the final user-facing content/action. | Execution |
+| **`run_tools`** | Executes side-effects (Save file, Post, etc.). | Execution |
+ 
 ## 3. Deterministic Overrides
-User inputs like "Confirm" or "Stop" are handled by regex patterns in `ControlDecision` (`app/processors.py`). This bypasses the LLM's potential hesitation and forces the state machine into the correct mode immediately.
+ 
+While the "Thinking" is autonomous, the system still enforces safety:
+*   **Scope Guard**: Off-topic queries are rejected immediately.
+*   **Policy Guard**: Output is scanned for PII/Secrets before being shown.
+*   **Max Loops**: The Context Loop has a hard limit (default: 3) to prevent infinite research spirals.
