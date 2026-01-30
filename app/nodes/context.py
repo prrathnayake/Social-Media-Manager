@@ -3,6 +3,7 @@ from typing import Dict, Any, List
 from app.processors import BaseProcessor
 from app.llm_controller import run_llm
 from app.logger import get_logger
+from app.structured_logger import log_step # NEW
 
 logger = get_logger()
 
@@ -14,6 +15,7 @@ class ContextVerifier(BaseProcessor):
         # Flatten gathered data for prompt
         data_str = "\n".join([f"{k}: {v}" for k, v in gathered_data.items()])
         
+        log_step("context", "🔍 Verifying Context Completeness...")
         response_msg, _ = await run_llm(
             call_id="context_loop.verify_context",
             variables={
@@ -23,7 +25,16 @@ class ContextVerifier(BaseProcessor):
             llms=self.llms
         )
         
-        return self._parse_json(response_msg.content)
+        result = self._parse_json(response_msg.content)
+        if result.get("status") == "RETRY":
+            missing = result.get('missing_info', [])
+            log_step("context", f"❓ Missing Info: {', '.join(missing)}")
+            if result.get('tool_calls'):
+                log_step("context", f"🛠️ Scheduling {len(result['tool_calls'])} tool calls to fill gaps.")
+        else:
+             log_step("context", "✨ Context Verified! Ready to plan.")
+
+        return result
 
 class ContextReporter(BaseProcessor):
     """

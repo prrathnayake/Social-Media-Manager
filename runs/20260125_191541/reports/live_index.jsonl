@@ -1,4 +1,0 @@
-{"scenario": "simple_approval", "run_id": "20260125_190833", "pass": false, "timestamp": "2026-01-25T19:08:33.211581", "llm_calls": 0, "tool_calls": 0, "clarifications": 0, "assumptions": 0, "errors": 0, "tokens_in": 0, "tokens_out": 0}
-{"scenario": "logo_zyvrix_delegated", "run_id": "20260125_191658", "pass": false, "timestamp": "2026-01-25T19:16:58.229499", "llm_calls": 0, "tool_calls": 0, "clarifications": 0, "assumptions": 0, "errors": 0, "tokens_in": 0, "tokens_out": 0}
-{"scenario": "logo_zyvrix_delegated", "run_id": "20260125_191738", "pass": false, "timestamp": "2026-01-25T19:17:38.278625", "llm_calls": 0, "tool_calls": 0, "clarifications": 0, "assumptions": 0, "errors": 0, "tokens_in": 0, "tokens_out": 0}
-{"scenario": "simple_approval", "run_id": "20260125_191738", "pass": false, "timestamp": "2026-01-25T19:17:38.296428", "llm_calls": 0, "tool_calls": 0, "clarifications": 0, "assumptions": 0, "errors": 0, "tokens_in": 0, "tokens_out": 0}
