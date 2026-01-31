@@ -32,13 +32,44 @@ IMAGE_KEYWORDS = {
     "banner", "thumbnail", "cover", "asset", "photoshoot"
 }
 
-# Keywords that indicate file utility operations (always allowed)
-UTILITY_KEYWORDS = {
-    "convert", "resize", "crop", "compress", "thumbnail",
-    "webp", "jpg", "png", "jpeg", "strip exif", "exif",
-    "extract text", "pdf text", "read pdf", "split pdf", "merge pdf",
-    "count pages", "file size"
+# Keywords that indicate simple greetings/conversation (no task needed)
+CHAT_KEYWORDS = {
+    "hi", "hello", "hey", "howdy", "good morning", "good afternoon", 
+    "good evening", "greetings", "whats up", "how are you", "thanks",
+    "thank you", "bye", "goodbye", "see you", "im ", "i am ", "my name is"
 }
+
+# Patterns that indicate NO actionable task (just introduction)
+CHAT_PATTERNS = [
+    r"^hi[,!.\s]*",
+    r"^hello[,!.\s]*",
+    r"^hey[,!.\s]*",
+    r"^im\s+\w+",  # "im pasan"
+    r"^i am\s+\w+",  # "i am pasan"
+    r"^my name is\s+\w+",
+]
+
+def detect_chat_intent(text: str) -> bool:
+    """Check if the query is a simple greeting/introduction with no task."""
+    import re
+    text_lower = text.lower().strip()
+    
+    # Check for chat keywords at the start
+    for kw in CHAT_KEYWORDS:
+        if text_lower.startswith(kw):
+            # But make sure it's not also a task request
+            task_indicators = {"create", "make", "generate", "design", "post", "write", "schedule"}
+            if not any(ti in text_lower for ti in task_indicators):
+                return True
+    
+    # Check regex patterns
+    for pattern in CHAT_PATTERNS:
+        if re.match(pattern, text_lower, re.IGNORECASE):
+            task_indicators = {"create", "make", "generate", "design", "post", "write", "schedule"}
+            if not any(ti in text_lower for ti in task_indicators):
+                return True
+    
+    return False
 
 def detect_image_intent(text: str) -> bool:
     """Check if the query is about image generation."""
@@ -57,9 +88,19 @@ class ScopeGuardian:
     async def classify(self, user_input: str) -> Dict[str, Any]:
         """
         Classify the user input into a scope.
+        CHAT intent bypasses task processing entirely.
         Image generation requests are allowed as AMBIGUOUS (not blocked).
         """
-        # Pre-check: Image intent should never be blocked outright
+        # Pre-check 1: Simple chat/greeting - skip LLM call entirely
+        if detect_chat_intent(user_input):
+            logger.info(f"Chat intent detected, bypassing task processing")
+            return {
+                "scope": "CHAT",
+                "intent": "CHAT",
+                "reasoning": "Simple greeting/introduction detected - no task required."
+            }
+        
+        # Pre-check 2: Image intent should never be blocked outright
         is_image_request = detect_image_intent(user_input)
         
         try:
