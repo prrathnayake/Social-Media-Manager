@@ -1064,7 +1064,25 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
     g.add_node("summarize", maybe_summarize_node)
     g.add_node("qa_gate", qa_gate_node)
     
-    # --- EDGES ---\n    g.set_entry_point(\"scope_node\")\n    \n    def route_after_scope(state):\n        scope_data = state.get(\"scope_data\", {})\n        scope = scope_data.get(\"scope\", \"OUT_OF_SCOPE\")\n        intent = scope_data.get(\"intent\")\n        \n        # CHAT intent → conversation node (bypasses Context/Planning loops)\n        if scope == \"CHAT\" or intent == \"CHAT\":\n            return \"conversation\"\n        # Social media tasks → full Deep Thinking pipeline\n        elif scope in [\"SOCIAL_MEDIA_RELATED\", \"AMBIGUOUS\"]:\n            return \"gather_context\"\n        # Out of scope → blocked\n        else:\n            return \"guard_rail\"\n    \n    g.add_conditional_edges(\"scope_node\", route_after_scope)
+    # --- EDGES ---
+    g.set_entry_point("scope_node")
+    
+    def route_after_scope(state):
+        scope_data = state.get("scope_data", {})
+        scope = scope_data.get("scope", "OUT_OF_SCOPE")
+        intent = scope_data.get("intent")
+        
+        # CHAT intent → conversation node (bypasses Context/Planning loops)
+        if scope == "CHAT" or intent == "CHAT":
+            return "conversation"
+        # Social media tasks → full Deep Thinking pipeline
+        elif scope in ["SOCIAL_MEDIA_RELATED", "AMBIGUOUS"]:
+            return "gather_context"
+        # Out of scope → blocked
+        else:
+            return "guard_rail"
+    
+    g.add_conditional_edges("scope_node", route_after_scope)
     
     g.add_edge("guard_rail", "store_answer")
     g.add_edge("conversation", "store_answer")
