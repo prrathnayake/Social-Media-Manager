@@ -141,9 +141,11 @@ def generate_video(
             logger.warning(f"Remotion binary not found at {remotion_bin}, falling back to npx")
             cmd = ["npx", "remotion", "render"]
         
-        # Build command with correct entry point (src/index.ts, NOT src/Root.tsx)
-        # Note: Omitting entry point lets Remotion determine it from remotion.config.ts
+        # Build command with explicit entry point (src/index.ts)
+        # Remotion CLI: npx remotion render <entry-point> <composition-id> <output>
+        entry_point = os.path.join(cwd, "src", "index.ts")
         cmd.extend([
+            entry_point,
             composition_id,
             output_path,
             f"--props={props_file}",

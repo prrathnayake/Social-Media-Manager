@@ -1,4 +1,4 @@
-import { registerRoot, Composition } from 'remotion';
+import { Composition } from 'remotion';
 import { HelloWorld } from './Composition';
 
 export const RemotionRoot: React.FC = () => {
@@ -21,4 +21,3 @@ export const RemotionRoot: React.FC = () => {
     );
 };
 
-registerRoot(RemotionRoot);
