@@ -98,6 +98,9 @@ class State(TypedDict, total=False):
     intent_id: str
     last_intent_id: str
     tool_fatal_error: bool
+    root_user_input: str
+    last_questions: List[str]
+    followup_answers: List[str]
 
     creative_domain: str
     domain_confidence: float
@@ -184,6 +187,67 @@ def build_decision_packet(state: State, user_msg: str) -> dict:
         "research_attempts": state.get("research_attempts", 0)
     }
 
+async def resolve_followup(state: State) -> bool:
+    """Resolve short follow-up answers to the last question and preserve task context."""
+    if not state.get("awaiting_user") or not state.get("last_questions"):
+        return False
+
+    user_input = state.get("user_input", "")
+    last_question = state.get("last_questions", [])[-1] if state.get("last_questions") else ""
+    if not last_question:
+        return False
+
+    # Heuristic first-layer check to decide if this is a follow-up answer.
+    text_lower = user_input.lower().strip()
+    likely_answer = (
+        len(text_lower) < 80
+        or text_lower.startswith(("yes", "no", "yep", "yeah", "sure", "ok", "okay", "for "))
+        or is_confirmation(text_lower)
+    )
+
+    if not likely_answer:
+        return False
+
+    clarifier = IntentClarifier(_llms)
+    result = await clarifier.run(
+        user_text=user_input,
+        last_question=last_question,
+        current_intent=state.get("confirmed_intent", ""),
+        memory_keys=list(state.get("domain_brief", {}).keys())
+    )
+
+    user_act = result.get("user_act", "NEW_TASK")
+    if user_act in ("ANSWER", "APPROVAL", "CORRECTION") and not result.get("needs_clarification"):
+        root = state.get("root_user_input") or state.get("user_input", "")
+        state.setdefault("followup_answers", []).append(user_input)
+        state["user_input"] = f"{root}\nUser follow-up: {user_input}"
+
+        mapped = result.get("mapped_answer") or {}
+        field = mapped.get("field")
+        value = mapped.get("value")
+        if field and value is not None:
+            domain = state.get("creative_domain", UNKNOWN_DOMAIN)
+            if domain != UNKNOWN_DOMAIN:
+                patch = {field: value}
+                updated, errors = validate_and_patch_domain_brief(state.get("domain_brief", {}), patch, domain)
+                state["domain_brief"] = updated
+                if errors:
+                    logger.warning(f"Follow-up patch errors: {errors}")
+            else:
+                state.setdefault("facts_user", {})[field] = value
+
+        state["awaiting_user"] = False
+        state["last_questions"] = []
+        return True
+
+    if user_act == "NEW_TASK":
+        state["awaiting_user"] = False
+        state["last_questions"] = []
+        state["root_user_input"] = user_input
+        return False
+
+    return False
+
 INTENT_KEYWORDS = {
     "IMAGE_PROMPT_HELP": {"prompt", "nano banana", "image prompt", "how to write", "prompt for"},
     "IMAGE_GENERATION": {"generate image", "create image", "make image", "photo of", "picture of"},
@@ -217,6 +281,12 @@ def is_execute_command(text: str) -> bool:
 async def scope_node(state: State) -> State:
     if state.get("intent_confirmed", False): return state
     user_input = state["user_input"]
+    try:
+        resolved = await resolve_followup(state)
+        if resolved:
+            user_input = state["user_input"]
+    except Exception as e:
+        logger.warning(f"Follow-up resolution failed: {e}")
     prev_scope = state.get("scope_data", {})
     prev_intent = prev_scope.get("intent")
     
@@ -239,6 +309,8 @@ async def scope_node(state: State) -> State:
     if detected:
         state["scope_data"] = {"scope": "SOCIAL_MEDIA_RELATED", "intent": detected}
         log_step("scope", f"Pattern matched: {detected}")
+        if not state.get("root_user_input"):
+            state["root_user_input"] = user_input
         return state
         
     from app.scope import ScopeGuardian
@@ -247,6 +319,8 @@ async def scope_node(state: State) -> State:
     result = await guardian.classify(user_input)
     state["scope_data"] = result
     log_step("scope", f"Classification: {result.get('scope', 'unknown')}", {"intent": result.get("intent")})
+    if not state.get("root_user_input"):
+        state["root_user_input"] = user_input
     return state
 
 def guard_rail_node(state: State) -> State:
@@ -661,6 +735,17 @@ async def store_answer_node(state: State) -> State:
     # If from generate without tools, answer is set.
     if state.get("answer"):
         state["answer"] = ensure_final_response_json(state["answer"], default_text="")
+        from app.response_schema import parse_json_safe
+        payload = parse_json_safe(state["answer"])
+        follow_ups = payload.get("follow_ups", []) if isinstance(payload, dict) else []
+        if follow_ups:
+            state["awaiting_user"] = True
+            state["last_questions"] = follow_ups
+            if not state.get("root_user_input"):
+                state["root_user_input"] = state.get("user_input", "")
+        else:
+            state["awaiting_user"] = False
+            state["last_questions"] = []
     return state
 
 async def persist_node(state: State) -> State:

@@ -1159,14 +1159,21 @@ class CLIAgent:
             except Exception as e:
                 logger.error(f"Failed to save state: {e}")
 
-            from app.response_schema import ensure_final_response_json
-            final_answer = ensure_final_response_json(out.get("answer", ""), default_text="")
-            console.print(final_answer)
+            from app.response_schema import parse_json_safe
+            raw_answer = out.get("answer", "")
+            payload = parse_json_safe(raw_answer)
+            if isinstance(payload, dict):
+                text = payload.get("text", "") or ""
+                follow_ups = payload.get("follow_ups", []) or []
+                if follow_ups:
+                    text = "\n".join([text] + [str(q) for q in follow_ups if q])
+                console.print(text)
+            else:
+                console.print(raw_answer)
             
         except Exception as e:
             logger.error(f"Query error: {e}", exc_info=True)
-            from app.response_schema import build_final_response
-            console.print(build_final_response(f"Error: {e}", confidence=0.0))
+            console.print(f"Error: {e}")
 
     # --- Helpers ---
 
