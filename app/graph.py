@@ -326,7 +326,14 @@ async def scope_node(state: State) -> State:
 def guard_rail_node(state: State) -> State:
     data = state.get("scope_data", {})
     scope_val = data.get("scope", "OUT_OF_SCOPE")
-    msg = f"I specialize in social media content. This request seems outside my scope."
+    msg = (
+        "I’m a Social Media Manager agent. I can help you plan, write, and refine social content "
+        "(posts, captions, hooks, carousels), create on-brand visual concepts and image prompts, "
+        "research trends/competitors, and build content calendars and lightweight brand kits.\n\n"
+        "Your request looks outside that scope. If you tell me what you’re trying to achieve, I can "
+        "either adapt it into a social-media-friendly deliverable or suggest the closest thing I can do.\n\n"
+        "What platform are you working on (TikTok, Instagram, LinkedIn, YouTube), and what outcome do you want?"
+    )
     log_step("guard_rail", f"Blocked - out of scope")
     payload = build_final_response(msg, confidence=0.0)
     return {"messages": [AIMessage(content=payload)], "answer": payload}
