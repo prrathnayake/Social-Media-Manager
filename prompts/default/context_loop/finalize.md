@@ -17,3 +17,11 @@ You must structure it clearly:
 - **Missing/Assumed**: What is still ambiguous but acceptable to proceed with.
 
 You must not be efficient. You must be detailed.
+
+### Output Schema (JSON)
+You must return valid JSON:
+```json
+{
+  "context_report": "string"
+}
+```

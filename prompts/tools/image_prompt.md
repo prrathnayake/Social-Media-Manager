@@ -31,5 +31,10 @@ You must create a high-fidelity image prompt that guarantees a premium visual re
 - **No Preamble**: You must not say "Here is the prompt". Just the prompt.
 - **Aspect Ratio**: You must end the prompt with the aspect ratio flag (e.g., `--ar 16:9`).
 
-# OUTPUT FORMAT
-[A single, rich paragraph describing the image, ending with --ar flag]
+# OUTPUT FORMAT (JSON)
+You must return valid JSON:
+```json
+{
+  "prompt": "single paragraph ending with --ar flag"
+}
+```

@@ -45,6 +45,9 @@ class Settings(BaseModel):
     summary_trigger_chars: int = int(os.getenv("SUMMARY_TRIGGER_CHARS", "12000"))
     llm_mock_mode: bool = os.getenv("LLM_MOCK_MODE", "false").lower() == "true"
     log_llm_payloads: bool = os.getenv("LOG_LLM_PAYLOADS", "false").lower() == "true"
+    log_to_console: bool = os.getenv("LOG_TO_CONSOLE", "false").lower() == "true"
+    cli_verbose: bool = os.getenv("CLI_VERBOSE", "false").lower() == "true"
+    cli_show_events: bool = os.getenv("CLI_SHOW_EVENTS", "false").lower() == "true"
     
     # Model Tier Configuration
     strong_model: str = os.getenv("OPENAI_STRONG_MODEL", "gpt-4o") # T2: Strategy/Reasoning
@@ -100,4 +103,3 @@ class Settings(BaseModel):
 # Global settings instance
 settings = Settings()
 logger.debug("Settings instance created")
-

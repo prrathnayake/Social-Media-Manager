@@ -110,14 +110,8 @@ class ScopeGuardian:
                 variables={"user_input": user_input}
             )
             
-            # Robust JSON parsing
-            content = resp_msg.content.strip()
-            if content.startswith("```json"):
-                content = content.split("```json")[1]
-            if content.endswith("```"):
-                content = content.rsplit("```", 1)[0]
-                
-            data = json.loads(content.strip())
+            from app.response_schema import parse_json_safe
+            data = parse_json_safe(resp_msg.content or "") or {}
             
             # Map new schema ALLOW/BLOCK to system Scope
             llm_scope = data.get("scope", "BLOCK")

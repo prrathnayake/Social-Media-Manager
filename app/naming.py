@@ -62,7 +62,11 @@ async def generate_chat_title(summary: str, recent_messages: list, llms) -> str:
             llms=llms
         )
         
-        title = response_msg.content.strip().strip('"')
+        from app.response_schema import parse_json_safe
+        payload = parse_json_safe(response_msg.content or "")
+        if isinstance(payload, dict) and payload.get("title"):
+            return str(payload.get("title")).strip()
+        title = (response_msg.content or "").strip().strip('"')
         return title
     except Exception as e:
         logger.warning(f"Failed to generate chat title: {e}")

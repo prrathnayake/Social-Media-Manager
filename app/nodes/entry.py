@@ -19,8 +19,6 @@ class ScopeMemoryExtractor(BaseProcessor):
             },
             llms=self.llms
         )
-        # Parse list or text
-        content = resp.content
-        if "-" in content:
-            return [line.strip().strip("- ") for line in content.split("\n") if line.strip().startswith("-")]
-        return []
+        payload = self._parse_json(resp.content)
+        memories = payload.get("memories", []) if isinstance(payload, dict) else []
+        return [m.get("content", "") for m in memories if isinstance(m, dict) and m.get("content")]

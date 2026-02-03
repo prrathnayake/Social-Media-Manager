@@ -74,7 +74,7 @@ class ModelPolicy:
         for prefix, contract in CONTRACTS.items():
             if call_id.startswith(prefix):
                 return contract
-        return None
+        return "json"
         
     @staticmethod
     def check_strong_budget(current_calls: int, current_tokens: int) -> bool:

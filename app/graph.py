@@ -37,6 +37,11 @@ from app.guards import is_approval, is_delegation, BRAND_DEFAULTS
 from app.specs import DOMAINS, UNKNOWN_DOMAIN, DOMAIN_MIN_SPEC, DOMAIN_DEFAULTS, validate_and_patch_domain_brief
 from app.domain_tools import detect_domain, detect_job_type, extract_brief_patch
 from app.structured_logger import log_step, log_tool, log_error, get_structured_logger
+from app.response_schema import (
+    ensure_final_response_json,
+    build_final_response,
+    get_final_response_instructions,
+)
 
 # Initialize logger
 logger = get_logger()
@@ -249,7 +254,8 @@ def guard_rail_node(state: State) -> State:
     scope_val = data.get("scope", "OUT_OF_SCOPE")
     msg = f"I specialize in social media content. This request seems outside my scope."
     log_step("guard_rail", f"Blocked - out of scope")
-    return {"messages": [AIMessage(content=msg)], "answer": msg}
+    payload = build_final_response(msg, confidence=0.0)
+    return {"messages": [AIMessage(content=payload)], "answer": payload}
 
 async def conversation_node(state: State) -> State:
     """Handle greetings and general chat via LLM - no hardcoded messages."""
@@ -263,9 +269,12 @@ async def conversation_node(state: State) -> State:
             "context": state.get("summary", "")
         }
     )
+    payload = ensure_final_response_json(resp_msg.content or "", default_text="")
+    if resp_msg.content != payload:
+        resp_msg = AIMessage(content=payload)
     return {
         "messages": [resp_msg], 
-        "answer": resp_msg.content, 
+        "answer": payload, 
         "awaiting_user": True
     }
 
@@ -283,9 +292,12 @@ async def task_clarify_node(state: State) -> State:
             "topic": topic
         }
     )
+    payload = ensure_final_response_json(resp_msg.content or "", default_text="")
+    if resp_msg.content != payload:
+        resp_msg = AIMessage(content=payload)
     return {
         "messages": [resp_msg], 
-        "answer": resp_msg.content, 
+        "answer": payload, 
         "awaiting_user": True
     }
 
@@ -635,7 +647,11 @@ async def generate_node(state: State) -> State:
     
     # Latch answer if no tool calls
     if not response.tool_calls:
-        state["answer"] = response.content
+        payload = ensure_final_response_json(response.content or "", default_text="")
+        if response.content != payload:
+            response = AIMessage(content=payload)
+            state["messages"][-1] = response
+        state["answer"] = payload
         
     return state
 
@@ -643,6 +659,8 @@ async def store_answer_node(state: State) -> State:
     """Normalize final answer."""
     # If we came from guardrail or QA, answer is set.
     # If from generate without tools, answer is set.
+    if state.get("answer"):
+        state["answer"] = ensure_final_response_json(state["answer"], default_text="")
     return state
 
 async def persist_node(state: State) -> State:
@@ -689,8 +707,15 @@ async def maybe_summarize_node(state: State) -> State:
                 llms=_llms
             )
             if resp_msg and resp_msg.content:
-                _store.set_summary(cid, resp_msg.content)
-                state["summary"] = resp_msg.content
+                from app.response_schema import parse_json_safe
+                payload = parse_json_safe(resp_msg.content)
+                summary_text = ""
+                if isinstance(payload, dict):
+                    summary_text = payload.get("summary", "")
+                if not summary_text:
+                    summary_text = resp_msg.content
+                _store.set_summary(cid, summary_text)
+                state["summary"] = summary_text
         except Exception as e:
             logger.warning(f"Summary generation failed: {e}")
     return state
@@ -846,6 +871,10 @@ async def finalize_plan_node(state: State) -> State:
     report = state.get("context_report", "")
     
     final_instr = await _plan_finalizer.run(current_plan, report)
+    final_instr = (final_instr or "").strip()
+    json_instructions = get_final_response_instructions()
+    if json_instructions and json_instructions not in final_instr:
+        final_instr = f"{final_instr}\n\n{json_instructions}".strip()
     
     # This becomes the "Compiled Prompt" effectively.
     # We replace the old build_prompt logic with this?
@@ -880,8 +909,9 @@ async def qa_gate_node(state: State) -> State:
 
         if any(k in reason_text for k in safety_terms):
             msg = "QA Check found issues. Please review."
-            state.update({"execution_mode": "PROPOSE", "approval_required": True, "awaiting_user": True, "answer": msg})
-            return {"messages": [AIMessage(content=msg)], "answer": msg}
+            payload = build_final_response(msg, confidence=0.0)
+            state.update({"execution_mode": "PROPOSE", "approval_required": True, "awaiting_user": True, "answer": payload})
+            return {"messages": [AIMessage(content=payload)], "answer": payload}
 
         if looks_like_plan:
             logger.warning("QA flagged planning output; allowing response with warning logged.")
@@ -889,8 +919,9 @@ async def qa_gate_node(state: State) -> State:
             return state
 
         msg = "QA Check found issues. Please review."
-        state.update({"execution_mode": "PROPOSE", "approval_required": True, "awaiting_user": True, "answer": msg})
-        return {"messages": [AIMessage(content=msg)], "answer": msg}
+        payload = build_final_response(msg, confidence=0.0)
+        state.update({"execution_mode": "PROPOSE", "approval_required": True, "awaiting_user": True, "answer": payload})
+        return {"messages": [AIMessage(content=payload)], "answer": payload}
     if pass_flag is None:
         logger.warning("QA returned invalid response; allowing output.")
     return state

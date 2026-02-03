@@ -76,4 +76,7 @@ class PlanFinalizer(BaseProcessor):
             },
             llms=self.llms
         )
+        payload = self._parse_json(resp.content)
+        if isinstance(payload, dict) and payload.get("final_prompt"):
+            return payload.get("final_prompt", "")
         return resp.content

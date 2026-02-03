@@ -115,16 +115,20 @@ class SingletonLogger:
         file_handler.setFormatter(file_formatter)
         
         # Console handler - logs INFO and above
-        console_handler = logging.StreamHandler()
-        console_handler.setLevel(logging.INFO)
-        console_formatter = logging.Formatter(
-            '%(levelname)s - %(message)s'
-        )
-        console_handler.setFormatter(console_formatter)
+        log_to_console = os.getenv("LOG_TO_CONSOLE", "false").lower() == "true"
+        console_handler = None
+        if log_to_console:
+            console_handler = logging.StreamHandler()
+            console_handler.setLevel(logging.INFO)
+            console_formatter = logging.Formatter(
+                '%(levelname)s - %(message)s'
+            )
+            console_handler.setFormatter(console_formatter)
         
         # Add handlers
         self._logger.addHandler(file_handler)
-        self._logger.addHandler(console_handler)
+        if console_handler:
+            self._logger.addHandler(console_handler)
         
         # Log initialization
         self._logger.info(f"Logger initialized. Log file: {log_file.absolute()}")
@@ -242,5 +246,4 @@ def detach_thread_logger() -> None:
         logger_instance.removeHandler(_thread_handler)
         _thread_handler.close()
         _thread_handler = None
-
 

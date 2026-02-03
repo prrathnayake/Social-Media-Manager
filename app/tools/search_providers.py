@@ -100,9 +100,15 @@ class OpenAIDeepResearchProvider(SearchProvider):
         prompt = f"""
         You are simulating a Deep Research engine.
         User query: {query}
-        
-        Provide a detailed, fact-checked summary as if you searched the web.
-        Cite 'Internal Knowledge' as source.
+
+        You must return valid JSON only with this schema:
+        {{
+          "summary": "string",
+          "sources": ["string"]
+        }}
+
+        You must provide a detailed, fact-checked summary as if you searched the web.
+        You must cite "Internal Knowledge" as the source.
         """
         
         resp_msg, _ = await run_llm(
@@ -111,8 +117,13 @@ class OpenAIDeepResearchProvider(SearchProvider):
             messages=[HumanMessage(content=prompt)]
         )
         
+        from app.response_schema import parse_json_safe
+        payload = parse_json_safe(resp_msg.content or "")
+        summary = payload.get("summary", "") if isinstance(payload, dict) else ""
+        if not summary:
+            summary = resp_msg.content or ""
         return [{
-            "content": resp_msg.content,
+            "content": summary,
             "url": "internal://openai-deep-research"
         }]
 

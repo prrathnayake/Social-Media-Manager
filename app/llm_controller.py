@@ -13,6 +13,11 @@ from app.config import settings
 from app.llms import build_llms, select_model
 from langchain_core.messages import SystemMessage, AIMessage, BaseMessage
 from app.structured_logger import log_llm, log_llm_done, log_error
+from app.response_schema import (
+    parse_json_safe,
+    is_user_facing_call,
+    build_final_response,
+)
 
 logger = get_logger()
 
@@ -106,7 +111,12 @@ async def run_llm(
         guard.check_limit(unit)
     except QuotaExceededError as e:
         logger.warning(f"Usage blocked: {e}")
-        return AIMessage(content=f"🚫 Limit Reached: {e}"), {"blocked": True}
+        msg = f"Limit Reached: {e}"
+        if is_user_facing_call(call_id):
+            content = build_final_response(msg, confidence=0.0)
+        else:
+            content = json.dumps({"error": msg, "blocked": True, "call_id": call_id})
+        return AIMessage(content=content), {"blocked": True}
     
     # --- 2. PREPARE REQUEST ---
     spec = builder.registry.get(call_id)
@@ -221,26 +231,28 @@ async def run_llm(
             
             # Contract Verification
             if contract == "json" and response_msg.content:
-                try:
-                    # Clean markdown if present
-                    text = response_msg.content.strip()
-                    if text.startswith("```json"): text = text.split("```json")[1].split("```")[0]
-                    elif text.startswith("```"): text = text.split("```")[1].split("```")[0]
-                    # Parse test
-                    json.loads(text.strip())
-                except json.JSONDecodeError:
+                parsed = parse_json_safe(response_msg.content)
+                if parsed is None:
                     if attempt < max_retries:
                         logger.warning(f"JSON Contract Violation ({call_id}). Retrying...")
                         continue # Retry same tier
-                    else:
-                        logger.error(f"JSON Contract Failed after retries ({call_id}).")
-                        # Fallback to Stronger Tier?
-                        # If T0 failed, maybe try T1?
-                        if tier == LLMTier.T0:
-                            logger.info("Escalating to T1 for JSON fix.")
-                            executable = llms.t1.llm # raw llm or guided?
-                            # One last try with T1
-                            response_msg = await safe_llm_invoke(executable, input_msgs)
+                    logger.error(f"JSON Contract Failed after retries ({call_id}).")
+                    # Fallback to Stronger Tier?
+                    if tier == LLMTier.T0:
+                        logger.info("Escalating to T1 for JSON fix.")
+                        executable = llms.t1.llm # raw llm or guided?
+                        response_msg = await safe_llm_invoke(executable, input_msgs)
+                        if response_msg.content and parse_json_safe(response_msg.content) is None:
+                            if is_user_facing_call(call_id):
+                                response_msg = AIMessage(content=build_final_response(response_msg.content, confidence=0.0))
+                            else:
+                                response_msg = AIMessage(
+                                    content=json.dumps({
+                                        "error": "json_contract_violation",
+                                        "call_id": call_id,
+                                        "raw": response_msg.content[:1000]
+                                    })
+                                )
             
             break # Success
             
@@ -249,6 +261,26 @@ async def run_llm(
             if attempt == max_retries: raise e
 
     # --- 5. POST-PROCESS ---
+    if contract == "json":
+        if response_msg.content:
+            if parse_json_safe(response_msg.content) is None:
+                if is_user_facing_call(call_id):
+                    response_msg = AIMessage(content=build_final_response(response_msg.content, confidence=0.0))
+                else:
+                    response_msg = AIMessage(
+                        content=json.dumps({
+                            "error": "json_contract_violation",
+                            "call_id": call_id,
+                            "raw": response_msg.content[:1000]
+                        })
+                    )
+        elif response_msg.tool_calls:
+            response_msg = AIMessage(content="{}", tool_calls=response_msg.tool_calls)
+        else:
+            if is_user_facing_call(call_id):
+                response_msg = AIMessage(content=build_final_response("", confidence=0.0))
+            else:
+                response_msg = AIMessage(content=json.dumps({"error": "empty_response", "call_id": call_id}))
     
     # Guardrails (No-Clarify)
     NO_CLARIFY_TARGETS = ["agent.system", "hooks.generate"]
@@ -257,10 +289,14 @@ async def run_llm(
         # ... logic as before ...
         has_preferences = "Using saved preference" in resolved or "Using saved standard setup" in resolved
         if has_preferences:
-             content_lower = response_msg.content.lower()
-             if "?" in response_msg.content and ("clarify" in content_lower or "preference" in content_lower):
+             content_to_check = response_msg.content
+             parsed = parse_json_safe(response_msg.content)
+             if isinstance(parsed, dict) and isinstance(parsed.get("text"), str):
+                 content_to_check = parsed.get("text") or ""
+             content_lower = content_to_check.lower()
+             if "?" in content_to_check and ("clarify" in content_lower or "preference" in content_lower):
                   logger.warning("Clarification detected despite resolved choices. Regenerating...")
-                  response_msg = AIMessage(content="[REGENERATED] I've used your standard preferences.")
+                  response_msg = AIMessage(content=build_final_response("I've used your standard preferences.", confidence=0.0))
                   meta["guardrail_triggered"] = True
 
     # Cache Store (T0)
@@ -308,11 +344,17 @@ def _mock_model_execution(prompt: str, call_id: str, variables: Dict[str, Any]) 
     if call_id == "memory.extract":
         return json.dumps({
             "memories": [
-                {"key": "brand_name", "value": "AI Agent", "confidence": 0.9, "source": "user"}
+                {"content": "brand_name: AI Agent", "type": "preference", "source": "user", "importance": 3, "justification": "Mock"}
             ]
         })
+    if call_id == "memory.summarize":
+        return json.dumps({"summary": "Mock summary of the conversation."})
     if call_id == "pipeline.synthesize":
-        return "Synthesized research findings: The topic is trending."
+        return json.dumps({
+            "verified_notes": [
+                {"note": "The topic is trending.", "sources": ["mock"], "confidence": "low"}
+            ]
+        })
     if call_id == "pipeline.qa":
         return json.dumps({"passed": True, "feedback": "Quality is good."})
     if call_id == "guard.scope":
@@ -320,7 +362,14 @@ def _mock_model_execution(prompt: str, call_id: str, variables: Dict[str, Any]) 
     if call_id == "system.knowledge_router":
         return json.dumps({"relevant_categories": [], "reasoning": "Mock router"})
     if call_id == "conversation.respond":
-        return "Mock response: hello! How can I help you?"
+        return json.dumps({
+            "type": "answer",
+            "text": "Mock response: hello! How can I help you?",
+            "follow_ups": [],
+            "actions": [],
+            "sources": [],
+            "confidence": 0.5
+        })
     if call_id == "context_loop.verify_context":
         user_input = (variables.get("user_input") or "").lower()
         needs_research = any(k in user_input for k in ["latest", "news", "stat", "price", "update"])
@@ -334,7 +383,7 @@ def _mock_model_execution(prompt: str, call_id: str, variables: Dict[str, Any]) 
         return json.dumps({"status": "READY", "reason": "Mock: enough info"})
     if call_id == "context_loop.finalize_context":
         user_input = variables.get("user_input", "")
-        return f"Context Report (mock): {user_input[:120]}"
+        return json.dumps({"context_report": f"Context Report (mock): {user_input[:120]}"})
     if call_id == "planning_loop.classify":
         return json.dumps({"domain": "SOCIAL_CONTENT", "job_type": "post"})
     if call_id == "planning_loop.draft":
@@ -342,9 +391,29 @@ def _mock_model_execution(prompt: str, call_id: str, variables: Dict[str, Any]) 
     if call_id == "planning_loop.critic":
         return json.dumps({"status": "APPROVED"})
     if call_id == "planning_loop.finalize":
-        return "Final Instructions (mock): Generate the requested content with the given constraints."
+        return json.dumps({"final_prompt": "Final Instructions (mock): Generate the requested content with the given constraints."})
+    if call_id == "tool.image_builder":
+        return json.dumps({"prompt": "Mock image prompt --ar 1:1"})
+    if call_id == "tools.deep_research":
+        return json.dumps({"summary": "Mock deep research summary.", "sources": ["Internal Knowledge"]})
+    if call_id == "naming.chat_title":
+        return json.dumps({"title": "Mock Chat Title"})
     
     if "hook" in prompt.lower():
-        return "1. Hook: Discover the future of AI!\n2. Hook: Why agentic coding is changing everything."
+        return json.dumps({
+            "type": "answer",
+            "text": "1. Hook: Discover the future of AI!\n2. Hook: Why agentic coding is changing everything.",
+            "follow_ups": [],
+            "actions": [],
+            "sources": [],
+            "confidence": 0.4
+        })
     
-    return f"[MOCK] response for {call_id}: I am a helpful assistant."
+    return json.dumps({
+        "type": "answer",
+        "text": f"[MOCK] response for {call_id}: I am a helpful assistant.",
+        "follow_ups": [],
+        "actions": [],
+        "sources": [],
+        "confidence": 0.3
+    })

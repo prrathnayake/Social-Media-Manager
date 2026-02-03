@@ -11,5 +11,10 @@ Summary: {{summary}}
 Recent Messages:
 {{recent_messages}}
 
-# Output
-Just the title string.
+# Output (JSON)
+You must return valid JSON:
+```json
+{
+  "title": "string"
+}
+```

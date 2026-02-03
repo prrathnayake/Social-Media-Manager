@@ -116,12 +116,14 @@ class CLIAgent:
         
         # Initialize Global Knowledge Store ONCE at startup
         from app.rag import GlobalRAG
-        console.print("[dim]Loading global knowledge...[/dim]")
+        if settings.cli_verbose:
+            console.print("[dim]Loading global knowledge...[/dim]")
         self._global_rag = GlobalRAG(settings.openai_api_key)
         try:
             count = self._global_rag.ingest_knowledge_files()
             if count > 0:
-                console.print(f"[green]Loaded {count} knowledge chunks.[/green]")
+                if settings.cli_verbose:
+                    console.print(f"[green]Loaded {count} knowledge chunks.[/green]")
         except Exception as e:
             logger.warning(f"Failed to load global knowledge: {e}")
             self._global_rag = None
@@ -174,10 +176,10 @@ class CLIAgent:
         if not settings.openai_api_key:
             console.print("[red]Missing OPENAI_API_KEY. Put it in .env[/red]")
             return
-
-        console.print("[bold]CLI Agent[/bold]")
-        console.print("Type /help to see all commands.")
-        console.print("Start by selecting a project: /project myproj")
+        if settings.cli_verbose:
+            console.print("[bold]CLI Agent[/bold]")
+            console.print("Type /help to see all commands.")
+            console.print("Start by selecting a project: /project myproj")
 
     def _handle_command(self, text: str) -> bool:
         """Process slash commands. Returns False if exit requested."""
@@ -973,6 +975,8 @@ class CLIAgent:
         # Logging is handled by the Emitter (if log_path is set)
         
         # Display
+        if not settings.cli_show_events:
+            return
         if self.ctx.thinking_mode:
             # Styled "Thinking..." block
             # formatted = format_event_cli(event) # "[Agent] {icon} {message}"
@@ -1038,7 +1042,8 @@ class CLIAgent:
         
         if not self.ctx.conversation_id:
              # Auto-create a chat if none active
-             console.print("[dim]No active chat. Creating new 'Untitled Chat'...[/dim]")
+             if settings.cli_verbose:
+                 console.print("[dim]No active chat. Creating new 'Untitled Chat'...[/dim]")
              self.cmd_new("Untitled Chat")
         
         # Inject attachments
@@ -1118,16 +1123,19 @@ class CLIAgent:
                                 state["approval_required"] = False
                                 state["execution_mode"] = "EXECUTE"
                                 state["awaiting_user"] = False
-                                console.print("[green]Plan confirmed. Proceeding to execution...[/green]")
+                                if settings.cli_verbose:
+                                    console.print("[green]Plan confirmed. Proceeding to execution...[/green]")
                             else:
-                                console.print("[yellow]Nothing to confirm.[/yellow]")
+                                if settings.cli_verbose:
+                                    console.print("[yellow]Nothing to confirm.[/yellow]")
 
                         elif text.lower().strip() == "stop":
                             # Reset execution state
                             state["execution_mode"] = "COLLECTING"
                             state["approval_required"] = False
                             state["plan"] = {}
-                            console.print("[red]Execution stopped. Resetting to collecting mode.[/red]")
+                            if settings.cli_verbose:
+                                console.print("[red]Execution stopped. Resetting to collecting mode.[/red]")
                 except Exception as e:
                     logger.error(f"Failed to load state: {e}")
             
@@ -1151,12 +1159,14 @@ class CLIAgent:
             except Exception as e:
                 logger.error(f"Failed to save state: {e}")
 
-            console.print("\n[magenta]Assistant[/magenta]")
-            console.print(out["answer"])
+            from app.response_schema import ensure_final_response_json
+            final_answer = ensure_final_response_json(out.get("answer", ""), default_text="")
+            console.print(final_answer)
             
         except Exception as e:
             logger.error(f"Query error: {e}", exc_info=True)
-            console.print(f"[red]Error: {e}[/red]")
+            from app.response_schema import build_final_response
+            console.print(build_final_response(f"Error: {e}", confidence=0.0))
 
     # --- Helpers ---
 

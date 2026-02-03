@@ -85,7 +85,7 @@ class PromptRegistry:
         # --- CONVERSATION HANDLING ---
         self.register(PromptSpec(
             call_id="conversation.respond",
-            blocks=["shared/sould.md", "default/conversation.md"],
+            blocks=["shared/sould.md", "default/conversation.md", "shared/final_response_json.md"],
             required_vars=["user_input"],
             optional_vars=["context"],
             defaults={"context": ""},
@@ -95,7 +95,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="conversation.clarify",
-            blocks=["shared/sould.md", "default/clarify.md"],
+            blocks=["shared/sould.md", "default/clarify.md", "shared/final_response_json.md"],
             required_vars=["user_input"],
             optional_vars=["topic"],
             defaults={"topic": "Unknown"},
@@ -109,7 +109,8 @@ class PromptRegistry:
             blocks=[
                 "shared/sould.md",
                 "shared/system_base.md",
-                "components/hook.md"
+                "components/hook.md",
+                "shared/final_response_json.md"
             ],
             required_vars=["topic", "audience"],
             defaults={
@@ -126,7 +127,7 @@ class PromptRegistry:
         # --- MISSING SPECS RESTORED FOR GRAPH ---
         self.register(PromptSpec(
             call_id="social.generate_post",
-            blocks=["shared/sould.md", "shared/system_base.md", "default/main.solving.md"],
+            blocks=["shared/sould.md", "shared/system_base.md", "default/main.solving.md", "shared/final_response_json.md"],
             optional_vars=["user_query", "creative_domain"],
             defaults={"job_type": "General"},
             context_policy=ContextPolicy.standard_chat(),
@@ -135,7 +136,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="media.generate_image",
-            blocks=["shared/sould.md", "shared/system_base.md", "default/main.solving.md"],
+            blocks=["shared/sould.md", "shared/system_base.md", "default/main.solving.md", "shared/final_response_json.md"],
             optional_vars=["user_query", "creative_domain"],
             context_policy=ContextPolicy(include_rag=True),
             model_role="content_gen"
@@ -143,7 +144,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="brand.create_kit",
-            blocks=["shared/sould.md", "shared/system_base.md", "default/main.solving.md"], 
+            blocks=["shared/sould.md", "shared/system_base.md", "default/main.solving.md", "shared/final_response_json.md"], 
             optional_vars=["user_query", "creative_domain"],
             context_policy=ContextPolicy.standard_chat(),
             model_role="main"
@@ -374,7 +375,8 @@ class PromptBuilder:
             raise ValueError(f"Missing variable for filename '{path_template}': {e}")
 
         full_path = os.path.join(self.prompts_dir, clean_path)
-        print(f"DEBUG PATH: {full_path}")
+        if os.environ.get("DEBUG_PROMPTS") == "1":
+            logger.debug(f"Prompt block path: {full_path}")
         
         if not os.path.exists(full_path):
              raise FileNotFoundError(f"Prompt block not found: {full_path}")
@@ -399,8 +401,8 @@ class PromptBuilder:
         # 1. Validate required variables
         missing = [v for v in spec.required_vars if v not in final_vars]
         if missing:
-            print(f"ERROR: PromptBuilder.build({call_id}) MISSING: {missing}")
-            print(f"ERROR: final_vars keys: {list(final_vars.keys())}")
+            logger.error(f"PromptBuilder.build({call_id}) missing vars: {missing}")
+            logger.error(f"PromptBuilder.build({call_id}) final_vars keys: {list(final_vars.keys())}")
             raise ValueError(f"Missing required variables for {call_id}: {missing}")
 
         # 2. Load and Assemble Blocks

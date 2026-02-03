@@ -178,7 +178,12 @@ async def generate_media_asset(
             bypass_cache=True # Always fresh generation
         )
         
-        final_prompt = response_msg.content.strip()
+        from app.response_schema import parse_json_safe
+        payload = parse_json_safe(response_msg.content or "")
+        if isinstance(payload, dict) and payload.get("prompt"):
+            final_prompt = str(payload.get("prompt")).strip()
+        else:
+            final_prompt = (response_msg.content or "").strip()
         logger.info(f"LLM-Enhanced Prompt: {final_prompt[:100]}...")
         
     except Exception as e:
@@ -304,4 +309,3 @@ async def generate_video(
     except Exception as e:
         logger.error(f"Video generation failed: {e}")
         return f"❌ Video generation failed: {str(e)}"
-

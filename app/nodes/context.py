@@ -52,6 +52,7 @@ class ContextReporter(BaseProcessor):
             },
             llms=self.llms
         )
-        
+        payload = self._parse_json(response_msg.content)
+        if isinstance(payload, dict) and payload.get("context_report"):
+            return payload.get("context_report", "")
         return response_msg.content
-

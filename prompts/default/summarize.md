@@ -10,5 +10,13 @@ Given the conversation history below, create a concise summary that captures:
 
 Keep the summary under 500 words. Use bullet points for clarity.
 
+## Output Schema (JSON)
+You must return valid JSON:
+```json
+{
+  "summary": "string"
+}
+```
+
 ## Conversation
 {{conversation_text}}
