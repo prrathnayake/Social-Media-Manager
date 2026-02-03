@@ -56,7 +56,7 @@ class PromptRegistry:
         # --- SCOPE GUARD ---
         self.register(PromptSpec(
             call_id="guard.scope",
-            blocks=["system/guard.scope.md"],
+            blocks=["system/base_utility.md", "system/guard.scope.md"],
             required_vars=["user_input"],
             memory_policy="off",
             context_policy=ContextPolicy.minimal(), # No context needed
@@ -66,7 +66,7 @@ class PromptRegistry:
         # --- CONTROLLER ---
         self.register(PromptSpec(
             call_id="controller",
-            blocks=["default/controller.md"], # In prompts/default/controller.md
+            blocks=["system/base_utility.md", "default/controller.md"], # In prompts/default/controller.md
             required_vars=["execution_mode", "user_message"],
             defaults={"missing_fields": "None"},
             context_policy=ContextPolicy.standard_chat(), # Needs recent turns
@@ -76,7 +76,7 @@ class PromptRegistry:
         # --- INTENT CLARIFIER (Utility - Minimal Context) ---
         self.register(PromptSpec(
             call_id="intent.clarify",
-            blocks=["default/intent_clarify.md"],
+            blocks=["system/base_utility.md", "default/intent_clarify.md"],
             required_vars=["user_text", "allowed_intents"],
             optional_vars=["last_question", "current_intent", "memory_keys"],
             defaults={"last_question": "", "current_intent": "", "memory_keys": []},
@@ -87,7 +87,7 @@ class PromptRegistry:
         # --- CONVERSATION HANDLING ---
         self.register(PromptSpec(
             call_id="conversation.respond",
-            blocks=["shared/soul.md", "default/conversation.md", "shared/final_response_json.md"],
+            blocks=["system/base_main.md", "shared/soul.md", "default/conversation.md", "shared/final_response_json.md"],
             required_vars=["user_input"],
             optional_vars=["context"],
             defaults={"context": ""},
@@ -97,7 +97,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="conversation.clarify",
-            blocks=["shared/soul.md", "default/clarify.md", "shared/final_response_json.md"],
+            blocks=["system/base_main.md", "shared/soul.md", "default/clarify.md", "shared/final_response_json.md"],
             required_vars=["user_input"],
             optional_vars=["topic"],
             defaults={"topic": "Unknown"},
@@ -109,6 +109,7 @@ class PromptRegistry:
         self.register(PromptSpec(
             call_id="hooks.generate",
             blocks=[
+                "system/base_main.md",
                 "shared/soul.md",
                 "shared/system_base.md",
                 "components/hook.md",
@@ -129,7 +130,7 @@ class PromptRegistry:
         # --- MISSING SPECS RESTORED FOR GRAPH ---
         self.register(PromptSpec(
             call_id="social.generate_post",
-            blocks=["shared/soul.md", "shared/system_base.md", "default/main.solving.md", "shared/final_response_json.md"],
+            blocks=["system/base_main.md", "shared/soul.md", "shared/system_base.md", "default/main.solving.md", "shared/final_response_json.md"],
             optional_vars=["user_query", "creative_domain"],
             defaults={"job_type": "General"},
             context_policy=ContextPolicy.standard_chat(),
@@ -138,7 +139,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="media.generate_image",
-            blocks=["shared/soul.md", "shared/system_base.md", "default/main.solving.md", "shared/final_response_json.md"],
+            blocks=["system/base_main.md", "shared/soul.md", "shared/system_base.md", "default/main.solving.md", "shared/final_response_json.md"],
             optional_vars=["user_query", "creative_domain"],
             context_policy=ContextPolicy(include_rag=True),
             model_role="content_gen"
@@ -146,7 +147,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="brand.create_kit",
-            blocks=["shared/soul.md", "shared/system_base.md", "default/main.solving.md", "shared/final_response_json.md"], 
+            blocks=["system/base_main.md", "shared/soul.md", "shared/system_base.md", "default/main.solving.md", "shared/final_response_json.md"], 
             optional_vars=["user_query", "creative_domain"],
             context_policy=ContextPolicy.standard_chat(),
             model_role="main"
@@ -155,14 +156,14 @@ class PromptRegistry:
         # --- PIPELINE GATES & PROCESSORS (Utility) ---
         self.register(PromptSpec(
             call_id="pipeline.research_gate",
-            blocks=["default/pipeline/gates.research.md"],
+            blocks=["system/base_utility.md", "default/pipeline/gates.research.md"],
             required_vars=["user_input", "context"],
             model_role="utility"
         ))
 
         self.register(PromptSpec(
             call_id="pipeline.inspiration_gate",
-            blocks=["default/pipeline/gates.inspiration.md"],
+            blocks=["system/base_utility.md", "default/pipeline/gates.inspiration.md"],
             required_vars=["user_input", "context"],
             model_role="utility"
         ))
@@ -170,7 +171,7 @@ class PromptRegistry:
         # --- CONTEXT LOOP (Deep Thinking) ---
         self.register(PromptSpec(
             call_id="context_loop.verify_context",
-            blocks=["default/context_loop/verify.md"],
+            blocks=["system/base_utility.md", "default/context_loop/verify.md"],
             required_vars=["user_input", "gathered_data"],
             context_policy=ContextPolicy.minimal(),
             model_role="utility"
@@ -178,7 +179,7 @@ class PromptRegistry:
 
         self.register(PromptSpec(
             call_id="context_loop.finalize_context",
-            blocks=["default/context_loop/finalize.md"],
+            blocks=["system/base_utility.md", "default/context_loop/finalize.md"],
             required_vars=["user_input", "gathered_data", "memories"],
             context_policy=ContextPolicy.minimal(),
             model_role="utility"
@@ -187,7 +188,7 @@ class PromptRegistry:
         # --- PLANNING LOOP (Deep Thinking) ---
         self.register(PromptSpec(
             call_id="planning_loop.classify",
-            blocks=["default/planning_loop/classify.md"],
+            blocks=["system/base_utility.md", "default/planning_loop/classify.md"],
             required_vars=["context_report"],
             context_policy=ContextPolicy.minimal(),
             model_role="utility"
@@ -195,7 +196,7 @@ class PromptRegistry:
 
         self.register(PromptSpec(
             call_id="planning_loop.draft",
-            blocks=["default/planning_loop/draft.md"],
+            blocks=["system/base_utility.md", "default/planning_loop/draft.md"],
             required_vars=["context_report", "domain", "job_type"],
             context_policy=ContextPolicy.minimal(),
             model_role="utility"
@@ -203,7 +204,7 @@ class PromptRegistry:
 
         self.register(PromptSpec(
             call_id="planning_loop.critic",
-            blocks=["default/planning_loop/critic.md"],
+            blocks=["system/base_utility.md", "default/planning_loop/critic.md"],
             required_vars=["current_plan", "context_report", "internal_feedback"],
             context_policy=ContextPolicy.minimal(),
             model_role="utility"
@@ -211,7 +212,7 @@ class PromptRegistry:
 
         self.register(PromptSpec(
             call_id="planning_loop.finalize",
-            blocks=["default/planning_loop/finalize.md"],
+            blocks=["system/base_utility.md", "default/planning_loop/finalize.md"],
             required_vars=["current_plan", "context_report"],
             context_policy=ContextPolicy.minimal(),
             model_role="utility"
@@ -219,21 +220,21 @@ class PromptRegistry:
 
         self.register(PromptSpec(
             call_id="pipeline.synthesize",
-            blocks=["default/pipeline/processors.synthesize.md"],
+            blocks=["system/base_utility.md", "default/pipeline/processors.synthesize.md"],
             required_vars=["facts"],
             model_role="utility"
         ))
 
         self.register(PromptSpec(
             call_id="pipeline.patterns",
-            blocks=["default/pipeline/processors.patterns.md"],
+            blocks=["system/base_utility.md", "default/pipeline/processors.patterns.md"],
             required_vars=["content_samples"],
             model_role="utility"
         ))
         
         self.register(PromptSpec(
             call_id="pipeline.qa",
-            blocks=["default/pipeline/gates.qa.md"],
+            blocks=["system/base_utility.md", "default/pipeline/gates.qa.md"],
             required_vars=["user_input", "context"],
             model_role="utility"
         ))
@@ -241,7 +242,7 @@ class PromptRegistry:
         # --- TOOL PROMPTS (Isolated, Minimal Context) ---
         self.register(PromptSpec(
             call_id="tool.vision.analyze",
-            blocks=["tools/vision_analyze.md"],
+            blocks=["system/base_utility.md", "tools/vision_analyze.md"],
             required_vars=["image_description", "instruction"],
             context_policy=ContextPolicy.minimal(),  
             model_role="utility"
@@ -249,7 +250,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="tool.image_builder",
-            blocks=["tools/image_prompt.md"],
+            blocks=["system/base_utility.md", "tools/image_prompt.md"],
             required_vars=["subject", "action", "scene", "style", "aspect_ratio"],
             optional_vars=["camera", "lighting", "must_keep", "must_avoid"],
             defaults={
@@ -265,7 +266,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="tool.search.summarize",
-            blocks=["tools/search_summarize.md"],
+            blocks=["system/base_utility.md", "tools/search_summarize.md"],
             required_vars=["search_results", "query"],
             context_policy=ContextPolicy.minimal(),  
             model_role="utility"
@@ -283,7 +284,7 @@ class PromptRegistry:
         # --- SPECIAL UTILITIES ---
         self.register(PromptSpec(
             call_id="naming.chat_title",
-            blocks=["utility/naming_chat.md"],
+            blocks=["system/base_utility.md", "utility/naming_chat.md"],
             required_vars=["summary", "recent_messages"],
             context_policy=ContextPolicy.minimal(),
             model_role="utility"
@@ -291,28 +292,28 @@ class PromptRegistry:
 
         self.register(PromptSpec(
             call_id="pipeline.rating",
-            blocks=["default/pipeline/processors.rate.md"],
+            blocks=["system/base_utility.md", "default/pipeline/processors.rate.md"],
             required_vars=["conversation", "context"],
             model_role="utility"
         ))
 
         self.register(PromptSpec(
             call_id="memory.extract",
-            blocks=["default/memory_extract.md"],
+            blocks=["system/base_utility.md", "default/memory_extract.md"],
             required_vars=["user_input", "allowed_keys", "rag_context"],
             model_role="utility"
         ))
 
         self.register(PromptSpec(
             call_id="memory.summarize",
-            blocks=["default/summarize.md"],
+            blocks=["system/base_utility.md", "default/summarize.md"],
             required_vars=["conversation_text"],
             model_role="utility"
         ))
 
         self.register(PromptSpec(
             call_id="system.knowledge_router",
-            blocks=["system/knowledge_router.md"],
+            blocks=["system/base_utility.md", "system/knowledge_router.md"],
             required_vars=["user_input", "rules_context"],
             context_policy=ContextPolicy.minimal(),
             model_role="utility"
@@ -322,6 +323,7 @@ class PromptRegistry:
         self.register(PromptSpec(
             call_id="agent.system",
             blocks=[
+                "system/base_main.md",
                 "shared/soul.md",
                 "default/main.role.md",
                 "domains/{creative_domain_lower}/role.md",
