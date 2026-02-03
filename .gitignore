@@ -79,6 +79,7 @@ debug_*.txt
 
 # codex agent files
 AGENTS.md
+.agent_memory/
 
 planning/
 
