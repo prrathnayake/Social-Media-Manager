@@ -316,7 +316,33 @@ def _mock_model_execution(prompt: str, call_id: str, variables: Dict[str, Any]) 
     if call_id == "pipeline.qa":
         return json.dumps({"passed": True, "feedback": "Quality is good."})
     if call_id == "guard.scope":
-        return json.dumps({"in_scope": True, "reason": "Safe query."})
+        return json.dumps({"scope": "ALLOW", "reason": "Mock allow"})
+    if call_id == "system.knowledge_router":
+        return json.dumps({"relevant_categories": [], "reasoning": "Mock router"})
+    if call_id == "conversation.respond":
+        return "Mock response: hello! How can I help you?"
+    if call_id == "context_loop.verify_context":
+        user_input = (variables.get("user_input") or "").lower()
+        needs_research = any(k in user_input for k in ["latest", "news", "stat", "price", "update"])
+        if needs_research:
+            return json.dumps({
+                "status": "RETRY",
+                "missing_info": ["current facts"],
+                "tool_calls": [{"tool": "search_web", "query": "latest " + (variables.get("user_input") or "")}],
+                "reason": "Mock: needs research"
+            })
+        return json.dumps({"status": "READY", "reason": "Mock: enough info"})
+    if call_id == "context_loop.finalize_context":
+        user_input = variables.get("user_input", "")
+        return f"Context Report (mock): {user_input[:120]}"
+    if call_id == "planning_loop.classify":
+        return json.dumps({"domain": "SOCIAL_CONTENT", "job_type": "post"})
+    if call_id == "planning_loop.draft":
+        return json.dumps({"steps": ["Draft content outline", "Generate copy", "Review for tone"], "notes": "Mock plan"})
+    if call_id == "planning_loop.critic":
+        return json.dumps({"status": "APPROVED"})
+    if call_id == "planning_loop.finalize":
+        return "Final Instructions (mock): Generate the requested content with the given constraints."
     
     if "hook" in prompt.lower():
         return "1. Hook: Discover the future of AI!\n2. Hook: Why agentic coding is changing everything."
