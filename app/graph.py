@@ -904,7 +904,7 @@ async def classify_task_node(state: State) -> State:
     report = state.get("context_report", "")
     result = await _task_classifier.run(report)
     
-    state["creative_domain"] = result.get("domain", "CONTENT_CREATION")
+    state["creative_domain"] = result.get("domain", "SOCIAL_CONTENT")
     state["job_type"] = result.get("job_type", "General")
     # Reset planning attempts
     state["planning_attempts"] = 0

@@ -3,16 +3,20 @@ Context Report:
 
 You must CLASSIFY the user's request into a specific functional domain.
 Available Domains:
-- **CONTENT_CREATION**: Creating posts, captions, stories.
-- **MEDIA_GENERATION**: Creating images, videos, audio.
-- **BRANDING**: Creating brand kits, logos, style guides.
-- **STRATEGY**: Planning calendars, audits, analysis.
-- **UTILITY**: Resizing, converting, simple tools.
+- **SOCIAL_CONTENT**: Creating posts, captions, hooks, carousels.
+- **BRANDING**: Logos, brand kits, style guides, brand voice.
+- **VIDEO**: Video scripts, storyboards, simple Remotion-based videos.
+- **DESIGN**: Social assets, thumbnails, banners, simple layouts.
+- **COPYWRITING**: Copy-focused deliverables (landing copy, ad copy, hooks).
+- **STRATEGY**: Content strategy, calendars, audits, growth plans.
+- **ANALYTICS**: Reporting, metrics interpretation, KPI planning.
+- **OPS_SCHEDULING**: Scheduling operations, cadence/timezone planning.
+- **UNKNOWN**: If you truly cannot classify.
 
 You must output JSON:
 ```json
 {
-  "domain": "CONTENT_CREATION", 
+  "domain": "SOCIAL_CONTENT", 
   "job_type": "Instagram Carousel", // Specific job type
   "reasoning": "User asked for..."
 }
