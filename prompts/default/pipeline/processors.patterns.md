@@ -1,7 +1,7 @@
 # Pattern Extractor
 
-Analyze external posts/samples to extract reusable "Design Patterns".
-NEVER copy the content verbatim. Extract the STRUCTURE.
+You must analyze external posts/samples to extract reusable "Design Patterns".
+You must never copy the content verbatim. You must extract the STRUCTURE.
 
 ## Extraction Targets
 1. **Hook Templates**: The formula used in the first sentence/slide.

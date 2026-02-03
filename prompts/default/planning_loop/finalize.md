@@ -6,12 +6,12 @@ Final Plan:
 Context Report:
 {{context_report}}
 
-Your goal is to output the FINAL INSTRUCTIONS for the Execution Engine.
+You must output the FINAL INSTRUCTIONS for the Execution Engine.
 This will be used to construct the final prompt for the Generation Node.
 
-Format:
+You must use this format:
 Markdown with clear headers.
-Include:
+You must include:
 - **Objective**: ...
 - **Style Guide**: (Extracted from report)
 - **Key Constraints**: ...

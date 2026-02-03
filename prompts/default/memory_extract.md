@@ -23,18 +23,18 @@ Your goal is to extract **STABLE INFORMATION** that should be saved to long-term
 # Extraction Rules
 
 ### 1. User Preferences (Source: "user")
-*   EXTRACT only stable preferences matching the **Allowed Keys**.
-*   **IGNORE** transient decisions ("Option A", "Yes").
-*   **IGNORE** planning chatter ("Next steps").
-*   **VERIFY** the quote exists verbatim in keys.
+*   You must EXTRACT only stable preferences matching the **Allowed Keys**.
+*   You must **IGNORE** transient decisions ("Option A", "Yes").
+*   You must **IGNORE** planning chatter ("Next steps").
+*   You must **VERIFY** the quote exists verbatim in keys.
 
 ### 2. Project Knowledge (Source: "rag")
-*   EXTRACT key facts from the **Project Context** that are relevant to the user's request.
-*   **PROMOTE** high-value technical details or business rules.
-*   Source must be "rag".
+*   You must EXTRACT key facts from the **Project Context** that are relevant to the user's request.
+*   You must **PROMOTE** high-value technical details or business rules.
+*   You must set Source to "rag".
 
 # Output Format
-Return a JSON object with this structure:
+You must return a JSON object with this structure:
 ```json
 {
     "memories": [
@@ -55,4 +55,4 @@ Return a JSON object with this structure:
     ]
 }
 ```
-If nothing is worth saving, return `"memories": []`.
+If nothing is worth saving, you must return `"memories": []`.

@@ -1,7 +1,7 @@
 Context Report:
 {{context_report}}
 
-Your goal is to CLASSIFY the user's request into a specific functional domain.
+You must CLASSIFY the user's request into a specific functional domain.
 Available Domains:
 - **CONTENT_CREATION**: Creating posts, captions, stories.
 - **MEDIA_GENERATION**: Creating images, videos, audio.
@@ -9,7 +9,7 @@ Available Domains:
 - **STRATEGY**: Planning calendars, audits, analysis.
 - **UTILITY**: Resizing, converting, simple tools.
 
-Output JSON:
+You must output JSON:
 ```json
 {
   "domain": "CONTENT_CREATION", 
