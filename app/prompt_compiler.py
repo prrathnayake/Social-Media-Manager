@@ -85,7 +85,7 @@ class PromptRegistry:
         # --- CONVERSATION HANDLING ---
         self.register(PromptSpec(
             call_id="conversation.respond",
-            blocks=["default/conversation.md"],
+            blocks=["shared/sould.md", "default/conversation.md"],
             required_vars=["user_input"],
             optional_vars=["context"],
             defaults={"context": ""},
@@ -95,7 +95,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="conversation.clarify",
-            blocks=["default/clarify.md"],
+            blocks=["shared/sould.md", "default/clarify.md"],
             required_vars=["user_input"],
             optional_vars=["topic"],
             defaults={"topic": "Unknown"},
@@ -107,6 +107,7 @@ class PromptRegistry:
         self.register(PromptSpec(
             call_id="hooks.generate",
             blocks=[
+                "shared/sould.md",
                 "shared/system_base.md",
                 "components/hook.md"
             ],
@@ -125,7 +126,7 @@ class PromptRegistry:
         # --- MISSING SPECS RESTORED FOR GRAPH ---
         self.register(PromptSpec(
             call_id="social.generate_post",
-            blocks=["shared/system_base.md", "default/main.solving.md"],
+            blocks=["shared/sould.md", "shared/system_base.md", "default/main.solving.md"],
             optional_vars=["user_query", "creative_domain"],
             defaults={"job_type": "General"},
             context_policy=ContextPolicy.standard_chat(),
@@ -134,7 +135,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="media.generate_image",
-            blocks=["shared/system_base.md", "default/main.solving.md"],
+            blocks=["shared/sould.md", "shared/system_base.md", "default/main.solving.md"],
             optional_vars=["user_query", "creative_domain"],
             context_policy=ContextPolicy(include_rag=True),
             model_role="content_gen"
@@ -142,7 +143,7 @@ class PromptRegistry:
         
         self.register(PromptSpec(
             call_id="brand.create_kit",
-            blocks=["shared/system_base.md", "default/main.solving.md"], 
+            blocks=["shared/sould.md", "shared/system_base.md", "default/main.solving.md"], 
             optional_vars=["user_query", "creative_domain"],
             context_policy=ContextPolicy.standard_chat(),
             model_role="main"
@@ -318,6 +319,7 @@ class PromptRegistry:
         self.register(PromptSpec(
             call_id="agent.system",
             blocks=[
+                "shared/sould.md",
                 "default/main.role.md",
                 "domains/{creative_domain_lower}/role.md",
                 "shared/memory_user.md",
