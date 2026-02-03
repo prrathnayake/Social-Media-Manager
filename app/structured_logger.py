@@ -26,9 +26,13 @@ for d in [AGENT_DIR, LLM_DIR, TOOLS_DIR, ERRORS_DIR]:
     d.mkdir(parents=True, exist_ok=True)
 
 
-def _get_daily_file(category_dir: Path) -> Path:
-    """Get the log file path for today."""
-    return category_dir / f"{datetime.now().strftime('%Y-%m-%d')}.log"
+def _get_daily_file(category_dir: Path, conversation_id: Optional[str] = None) -> Path:
+    """Get the log file path for today (optionally per conversation)."""
+    target_dir = category_dir
+    if conversation_id:
+        target_dir = category_dir / conversation_id
+        target_dir.mkdir(parents=True, exist_ok=True)
+    return target_dir / f"{datetime.now().strftime('%Y-%m-%d')}.log"
 
 
 def _timestamp() -> str:
@@ -99,7 +103,12 @@ class StructuredLogger:
         
     def _write_log(self, category_dir: Path, content: str):
         """Write log entry to the appropriate daily file."""
-        log_file = _get_daily_file(category_dir)
+        try:
+            from app.context import get_conversation_id
+            conversation_id = get_conversation_id()
+        except Exception:
+            conversation_id = None
+        log_file = _get_daily_file(category_dir, conversation_id)
         with open(log_file, "a", encoding="utf-8") as f:
             f.write(content + "\n")
     

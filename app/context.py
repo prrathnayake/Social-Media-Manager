@@ -9,6 +9,7 @@ logger = get_logger()
 # Context Variables (Restoring lost functionality)
 _user_id_ctx = contextvars.ContextVar("user_id", default="local")
 _project_dir_ctx = contextvars.ContextVar("project_dir", default=None)
+_conversation_id_ctx = contextvars.ContextVar("conversation_id", default=None)
 
 def set_user_id(uid: str):
     _user_id_ctx.set(uid)
@@ -21,6 +22,12 @@ def set_project_dir(path: str):
 
 def get_project_dir() -> Optional[str]:
     return _project_dir_ctx.get()
+
+def set_conversation_id(conversation_id: Optional[str]):
+    _conversation_id_ctx.set(conversation_id)
+
+def get_conversation_id() -> Optional[str]:
+    return _conversation_id_ctx.get()
 
 @dataclass
 class ContextPolicy:

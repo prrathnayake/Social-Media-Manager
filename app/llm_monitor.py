@@ -3,9 +3,9 @@ LLM Monitor Module
 Provides callbacks for logging detailed LLM interaction metrics.
 """
 from __future__ import annotations
-import logging
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from langchain_core.callbacks import BaseCallbackHandler
@@ -24,32 +24,25 @@ class LLMMonitorCallback(BaseCallbackHandler):
         Args:
             log_filename: Name of the log file within the logs directory.
         """
-        self.logger = self._setup_logger(log_filename)
+        self.log_filename = log_filename
+        self.base_dir = Path("logs") / "llm_calls"
+        self.base_dir.mkdir(parents=True, exist_ok=True)
         self.start_time = 0.0
 
-    def _setup_logger(self, filename: str) -> logging.Logger:
-        """Configure a dedicated file logger."""
-        logger = logging.getLogger("llm_monitor")
-        
-        # Avoid adding duplicate handlers if re-initialized
-        if logger.handlers:
-            return logger
-            
-        logger.setLevel(logging.INFO)
-        logger.propagate = False  # Don't bubble up to root logger
-        
-        log_dir = Path("logs")
-        log_dir.mkdir(exist_ok=True)
-        
-        handler = logging.FileHandler(log_dir / filename, encoding='utf-8')
-        formatter = logging.Formatter(
-            '%(asctime)s | %(message)s',
-            datefmt='%Y-%m-%d %H:%M:%S'
-        )
-        handler.setFormatter(formatter)
-        logger.addHandler(handler)
-        
-        return logger
+    def _log(self, payload: Dict[str, Any]) -> None:
+        """Write a log line to a per-chat file when available."""
+        try:
+            from app.context import get_conversation_id
+            conversation_id = get_conversation_id()
+        except Exception:
+            conversation_id = None
+
+        log_dir = self.base_dir / conversation_id if conversation_id else self.base_dir
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / self.log_filename
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(f"{timestamp} | {json.dumps(payload)}\n")
 
     def on_llm_start(
         self, 
@@ -71,7 +64,7 @@ class LLMMonitorCallback(BaseCallbackHandler):
             "model": model_name,
             "prompt_preview": prompts[0][:100].replace("\n", "\\n") + "..." if prompts else "empty"
         }
-        self.logger.info(json.dumps(start_data))
+        self._log(start_data)
 
     def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         """Run when LLM ends running."""
@@ -101,7 +94,7 @@ class LLMMonitorCallback(BaseCallbackHandler):
             # "generations": len(response.generations)
         }
         
-        self.logger.info(json.dumps(log_entry))
+        self._log(log_entry)
 
     def on_llm_error(self, error: BaseException, **kwargs: Any) -> None:
         """Run when LLM errors."""
@@ -111,4 +104,4 @@ class LLMMonitorCallback(BaseCallbackHandler):
             "error": str(error),
             "latency_sec": round(duration, 3)
         }
-        self.logger.info(json.dumps(log_entry))
+        self._log(log_entry)

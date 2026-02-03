@@ -29,7 +29,7 @@ from app.repositories import ProjectManager, ChatManager, DEFAULT_PROJECT_NAME
 from app.usage import UsageGuard, UnitType, UserTier
 from app.security import validate_file_type, safe_join, audit_log
 from app.system_db import init_system_db, get_system_conn
-from app.context import set_user_id, set_project_dir
+from app.context import set_user_id, set_project_dir, set_conversation_id
 
 logger = get_logger()
 console = Console()
@@ -96,6 +96,7 @@ class CLIContext:
         self.project_dir = ProjectManager.get_project_path(name)
         # Reset conversation when switching projects
         self.conversation_id = ""
+        set_conversation_id(None)
         
         # Set context var
         if self.project_dir:
@@ -103,6 +104,7 @@ class CLIContext:
 
     def set_chat(self, conversation_id: str):
         self.conversation_id = conversation_id
+        set_conversation_id(conversation_id)
 
 
 class CLIAgent:
@@ -1226,4 +1228,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

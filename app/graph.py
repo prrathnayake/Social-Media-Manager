@@ -713,13 +713,22 @@ async def verify_context_node(state: State) -> State:
     
     # 2. Update Tool/Status State
     state["scratch"] = result # Store full result including reasoning
-    
-    if result.get("status") == "READY":
+
+    status = (result.get("status") or "").upper()
+    tool_calls = result.get("tool_calls") or []
+
+    if status == "READY":
         state["execution_mode"] = "REPORTING"
+    elif status == "RETRY":
+        if not tool_calls:
+            logger.warning("Context verifier requested retry but provided no tool calls; forcing report.")
+            state["execution_mode"] = "REPORTING"
+        else:
+            state["execution_mode"] = "GATHERING"
+            state["plan"] = {"tool_calls": tool_calls}
     else:
-        state["execution_mode"] = "GATHERING"
-        # Store tool calls to be executed
-        state["plan"] = {"tool_calls": result.get("tool_calls", [])}
+        logger.warning("Context verifier returned invalid/missing status; forcing report.")
+        state["execution_mode"] = "REPORTING"
         
     return state
 
@@ -854,13 +863,36 @@ async def qa_gate_node(state: State) -> State:
     qa = QualityGate(_llms)
     
     # QA needs the full proposed answer/plan
-    plan_ctx = f"Plan/Draft: {state.get('messages')[-1].content}\nContext: {state.get('summary', '')}"
+    last_msg = state.get("messages", [])[-1] if state.get("messages") else None
+    last_content = last_msg.content if last_msg and getattr(last_msg, "content", None) else ""
+    plan_ctx = f"Plan/Draft: {last_content}\nContext: {state.get('summary', '')}"
     
     res = await qa.run(state["user_input"], plan_ctx)
-    if not res.get("pass", True):
+    pass_flag = res.get("pass")
+    if pass_flag is False:
+        reason_text = f"{res.get('reason', '')} {res.get('feedback', '')}".lower()
+        safety_terms = ["policy", "unsafe", "harm", "illegal", "pii", "privacy", "medical", "legal", "financial", "copyright"]
+        job_type = (state.get("job_type") or "").lower()
+        looks_like_plan = any(k in job_type for k in ["plan", "strategy", "campaign", "roadmap", "calendar"])
+        if not looks_like_plan and last_content:
+            content_lower = last_content.lower()
+            looks_like_plan = any(k in content_lower for k in ["plan", "strategy", "roadmap", "timeline", "phases", "steps"])
+
+        if any(k in reason_text for k in safety_terms):
+            msg = "QA Check found issues. Please review."
+            state.update({"execution_mode": "PROPOSE", "approval_required": True, "awaiting_user": True, "answer": msg})
+            return {"messages": [AIMessage(content=msg)], "answer": msg}
+
+        if looks_like_plan:
+            logger.warning("QA flagged planning output; allowing response with warning logged.")
+            state["qa_warning"] = res.get("feedback") or res.get("reason", "")
+            return state
+
         msg = "QA Check found issues. Please review."
         state.update({"execution_mode": "PROPOSE", "approval_required": True, "awaiting_user": True, "answer": msg})
         return {"messages": [AIMessage(content=msg)], "answer": msg}
+    if pass_flag is None:
+        logger.warning("QA returned invalid response; allowing output.")
     return state
     
 def router(state: State) -> str:

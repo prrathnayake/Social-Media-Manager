@@ -295,7 +295,7 @@ class PromptRegistry:
         self.register(PromptSpec(
             call_id="memory.extract",
             blocks=["default/memory_extract.md"],
-            required_vars=["user_input", "allowed_keys"],
+            required_vars=["user_input", "allowed_keys", "rag_context"],
             model_role="utility"
         ))
 
