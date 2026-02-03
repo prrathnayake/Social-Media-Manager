@@ -56,10 +56,10 @@ class PlanCritic(BaseProcessor):
         result = self._parse_json(resp.content)
         
         status = result.get('status', 'APPROVED')
-        if status == 'RETRY':
-             log_step("planning", f"🔙 Critic request revision: {result.get('feedback')}")
+        if status != 'APPROVED':
+            log_step("planning", f"🔙 Critic request revision: {result.get('feedback')}")
         else:
-             log_step("planning", "✅ Plan Approved by Critic.")
+            log_step("planning", "✅ Plan Approved by Critic.")
              
         return result
 

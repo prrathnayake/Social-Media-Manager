@@ -15,7 +15,7 @@ The Agent has access to the following tools: `google_search`, `image_search`.
 ### Output Schema (JSON)
 ```json
 {
-  "status": "INCOMPLETE" | "READY",
+  "status": "RETRY" | "READY",
   "missing_info": ["list", "of", "items"],
   "tool_calls": [
     {"tool": "google_search", "query": "..."},
