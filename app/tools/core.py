@@ -81,7 +81,15 @@ def calc(expression: str) -> str:
         elif isinstance(node, ast.BinOp):  # <left> <op> <right>
             op_type = type(node.op)
             if op_type in operators:
-                return operators[op_type](eval_node(node.left), eval_node(node.right))
+                left = eval_node(node.left)
+                right = eval_node(node.right)
+                if op_type is ast.Pow:
+                    # Bound exponentiation to prevent CPU/memory abuse
+                    if not isinstance(right, (int, float)) or abs(right) > 6:
+                        raise ValueError("Exponent too large")
+                    if not isinstance(left, (int, float)) or abs(left) > 1_000_000:
+                        raise ValueError("Base too large")
+                return operators[op_type](left, right)
         elif isinstance(node, ast.UnaryOp): # - <operand>
             op_type = type(node.op)
             if op_type in operators:
@@ -217,4 +225,3 @@ def make_rag_search_tool(rag: ProjectRAG):
             return f"Error searching documents: {e}"
     
     return search_project_docs
-

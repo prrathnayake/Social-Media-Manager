@@ -78,6 +78,7 @@ def detect_image_intent(text: str) -> bool:
 
 def detect_utility_intent(text: str) -> bool:
     """Check if the query is about file utility operations."""
+    from app.tool_policy import UTILITY_KEYWORDS
     text_lower = text.lower()
     return any(kw in text_lower for kw in UTILITY_KEYWORDS)
 

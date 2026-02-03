@@ -38,7 +38,6 @@ class TestSecurityCritical(unittest.IsolatedAsyncioTestCase):
 
     @patch("os.path.exists")
     @patch("app.tools.vision.settings")
-    @unittest.skip("TODO: Fix vision tool async mocks")
     async def test_analyze_image_security(self, mock_settings, mock_exists):
         # Setup
         mock_exists.return_value = True
@@ -71,7 +70,6 @@ class TestSecurityCritical(unittest.IsolatedAsyncioTestCase):
     @patch("app.scope.ScopeGuardian") 
     @patch("app.llms.select_model")
     @patch("app.processors.ControlDecision")
-    @unittest.skip("TODO: Fix complex async graph mocks")
     async def test_rag_safety_tags(self, MockController, mock_select_model, mock_guardian, mock_builder, MockLLMs, MockStore, MockRAG):
         # Setup Scope to ALLOW
         mock_guardian_instance = mock_guardian.return_value

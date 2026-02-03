@@ -75,7 +75,8 @@ async def run_llm(
     messages: List[BaseMessage] = None,
     packet: Dict[str, Any] = None,
     tools: List[Any] = None,
-    llms: Any = None
+    llms: Any = None,
+    bypass_cache: bool = False
 ) -> Tuple[BaseMessage, Dict[str, Any]]:
     """
     Single Entry Point for all LLM calls.
@@ -105,7 +106,7 @@ async def run_llm(
         guard.check_limit(unit)
     except QuotaExceededError as e:
         logger.warning(f"Usage blocked: {e}")
-        return f"🚫 Limit Reached: {e}", {"blocked": True}
+        return AIMessage(content=f"🚫 Limit Reached: {e}"), {"blocked": True}
     
     # --- 2. PREPARE REQUEST ---
     spec = builder.registry.get(call_id)
@@ -161,7 +162,7 @@ async def run_llm(
     
     # CACHE CHECK (T0 Only)
     cache_key = None
-    if ModelPolicy.should_cache(tier):
+    if ModelPolicy.should_cache(tier) and not bypass_cache:
         prompt_hash = hashlib.md5(prompt_text.encode()).hexdigest()
         cache_key = f"{call_id}:{prompt_hash}"
         if cache_key in _t0_cache:
@@ -263,7 +264,7 @@ async def run_llm(
                   meta["guardrail_triggered"] = True
 
     # Cache Store (T0)
-    if cache_key and response_msg.content:
+    if cache_key and response_msg.content and not bypass_cache:
         # Simple size limit for cache preventing memory leak
         if len(_t0_cache) > 1000: _t0_cache.clear() 
         _t0_cache[cache_key] = response_msg.content

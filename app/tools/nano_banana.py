@@ -59,7 +59,19 @@ def generate_image(prompt: str, aspect_ratio: str = "1:1") -> str:
     # -------------------
     
     try:
-        resp = requests.post(create_url, headers=headers, json=payload)
+        max_attempts = 3
+        resp = None
+        for attempt in range(max_attempts):
+            try:
+                resp = requests.post(create_url, headers=headers, json=payload, timeout=20)
+                if 500 <= resp.status_code < 600:
+                    raise requests.exceptions.RequestException(f"Server error {resp.status_code}")
+                break
+            except requests.exceptions.RequestException as e:
+                logger.warning(f"[Nano Banana Pro] CreateTask attempt {attempt + 1} failed: {e}")
+                if attempt == max_attempts - 1:
+                    raise
+                time.sleep(min(2 * (attempt + 1), 5))
         
         # DEBUG: Log full response for troubleshooting
         logger.debug(f"[Nano Banana Pro] Response Status: {resp.status_code}")

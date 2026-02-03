@@ -24,7 +24,8 @@ from app.logger import get_logger
 from app.events import emit
 from app.processors import (
     PatternExtractor, MemoryRater, ControlDecision, QualityGate,
-    IntentClarifier, needs_intent_clarification, FactSynthesizer
+    IntentClarifier, needs_intent_clarification, FactSynthesizer,
+    ResearchGate, InspirationGate
 )
 from app.nodes.context import ContextVerifier, ContextReporter # NEW
 from app.nodes.planner import TaskClassifier, PlanDrafter, PlanCritic, PlanFinalizer # NEW
@@ -288,7 +289,7 @@ async def task_clarify_node(state: State) -> State:
         "awaiting_user": True
     }
 
-def gather_context_node(state: State) -> State:
+async def gather_context_node(state: State) -> State:
     log_step("context", f"Gathering context for: {state.get('user_input', '')[:50]}...")
     emit("retrieve", "Gathering process context...")
     
@@ -296,20 +297,7 @@ def gather_context_node(state: State) -> State:
     selected_categories = []
     if _knowledge_router:
         try:
-            # Run async router synchronously via asyncio.run (simple blocking)
-            import asyncio
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                loop = None
-            
-            if not loop:
-                 selected_categories = asyncio.run(_knowledge_router.run(state["user_input"]))
-            else:
-                 # If loop exists (e.g. testing), we skip or need async redesign.
-                 # For now, safe failover.
-                 pass
-                 
+            selected_categories = await _knowledge_router.run(state["user_input"])
         except Exception as e:
             logger.warning(f"Knowledge routing failed: {e}")
 
@@ -317,6 +305,8 @@ def gather_context_node(state: State) -> State:
         # 1. Project RAG (Standard)
         docs = _rag.search(state["user_input"], k=4)
         project_txt = "\n\n".join([d.page_content for d in docs]) if docs else ""
+        if project_txt:
+            project_txt = "<UNTRUSTED_KNOWLEDGE_BASE>\n" + project_txt + "\n</UNTRUSTED_KNOWLEDGE_BASE>"
         
         # 2. Global Knowledge (New)
         knowledge_txt = ""
@@ -496,6 +486,16 @@ async def research_gate_node(state: State) -> State:
     state.update({"needs_research": result.get("needs_research"), "research_queries": result.get("queries", []), "research_done": True})
     return state
 
+async def inspiration_gate_node(state: State) -> State:
+    ctx = f"Summary: {state.get('summary', '')}\nDocs: {state.get('retrieved_docs', '')}"
+    result = await _inspiration_gate.run(state["user_input"], ctx)
+    state.update({
+        "needs_inspiration": result.get("needs_inspiration"),
+        "inspiration_queries": result.get("queries", []),
+        "inspiration_done": True
+    })
+    return state
+
 async def research_collect_node(state: State) -> State:
     """Execute research queries."""
     if not state.get("needs_research"): return state
@@ -525,7 +525,7 @@ async def synthesize_facts_node(state: State) -> State:
     # We should also pass organic memories to synthesize if relevant?
     context = f"Internal Knowledge: {state.get('organic_memories', '')}\nResearcher Notes: {facts}"
     
-    notes = await _fact_synthesizer.run(state["user_input"], context)
+    notes = await _fact_synthesizer.run(context)
     state["verified_notes"] = notes
     return state
 
@@ -553,7 +553,7 @@ async def extract_patterns_node(state: State) -> State:
     if not state.get("inspiration_samples"): return state
     
     samples = state["inspiration_samples"]
-    patterns = await _pattern_extractor.run(state["user_input"], samples)
+    patterns = await _pattern_extractor.run(samples)
     state["design_patterns"] = patterns
     return state
 
@@ -648,30 +648,51 @@ async def store_answer_node(state: State) -> State:
 async def persist_node(state: State) -> State:
     """Save conversation turn to DB."""
     if _store and state.get("conversation_id"):
-        # We save new messages since last load?
-        # Logic: Save all? Or just delta?
-        # Store handles appending.
         cid = state["conversation_id"]
-        # Save last exchange
         try:
-             # Just save everything? MemoryStore usually takes full history and figures it out
-             # or we append explicitly? 
-             # Let's assume store.save_turn(cid, input, output)
-             pass
+             user_input = state.get("user_input")
+             if user_input:
+                 _store.add_message(cid, "user", user_input)
+
+             answer = state.get("answer")
+             if not answer and state.get("messages"):
+                 # Fallback to last AI message
+                 for msg in reversed(state["messages"]):
+                     if isinstance(msg, AIMessage) and msg.content:
+                         answer = msg.content
+                         break
+
+             if answer:
+                 _store.add_message(cid, "assistant", answer)
         except Exception:
              pass
     return state
     
 async def maybe_summarize_node(state: State) -> State:
     """Check summary triggers."""
-    # Simple char count check
-    total_chars = sum([len(m.content) for m in state["messages"]])
-    if total_chars > _summary_trigger_chars:
-        # Trigger summary
-        pass
-    return state
+    if not _store or not state.get("conversation_id"):
+        return state
 
-    state.update({"needs_inspiration": res.get("needs_inspiration"), "inspiration_queries": res.get("queries", []), "inspiration_done": True})
+    # Use persisted text length for stability
+    cid = state["conversation_id"]
+    full_text = _store.get_full_text(cid)
+    if len(full_text) > _summary_trigger_chars:
+        try:
+            from app.llm_controller import run_llm
+            resp_msg, _ = await run_llm(
+                call_id="memory.summarize",
+                variables={
+                    "conversation_text": full_text,
+                    "project_dir": state.get("project_dir", _project_dir),
+                    "user_id": state.get("user_id", "local_user")
+                },
+                llms=_llms
+            )
+            if resp_msg and resp_msg.content:
+                _store.set_summary(cid, resp_msg.content)
+                state["summary"] = resp_msg.content
+        except Exception as e:
+            logger.warning(f"Summary generation failed: {e}")
     return state
 
 # --- NEW CONTEXT LOOP NODES ---
@@ -1009,10 +1030,13 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
     global _fact_synthesizer, _pattern_extractor, _memory_rater, _knowledge_router
     global _context_verifier, _context_reporter
     global _task_classifier, _plan_drafter, _plan_critic, _plan_finalizer # NEW
+    global _research_gate, _inspiration_gate, _scope_extractor
     
     _llms, _store, _rag, _global_rag, _prefs, _recent_turns, _summary_trigger_chars, _project_dir, _organic_memory, _global_memory, _knowledge_router = llms, store, rag, global_rag, prefs, recent_turns, summary_trigger_chars, project_dir, organic_memory, global_memory, knowledge_router
     
     _controller = ControlDecision(llms)
+    _research_gate = ResearchGate(llms)
+    _inspiration_gate = InspirationGate(llms)
     _fact_synthesizer = FactSynthesizer(llms)
     _pattern_extractor = PatternExtractor(llms)
     _memory_rater = MemoryRater(llms)
@@ -1041,6 +1065,14 @@ def build_graph(llms, store, rag, prefs, recent_turns, summary_trigger_chars, pr
     g.add_node("scope_node", scope_node)
     g.add_node("guard_rail", guard_rail_node)
     g.add_node("conversation", conversation_node)
+    g.add_node("control_decision", control_decision_node)
+    g.add_node("research_gate", research_gate_node)
+    g.add_node("research_collect", research_collect_node)
+    g.add_node("synthesize", synthesize_facts_node)
+    g.add_node("inspiration_gate", inspiration_gate_node)
+    g.add_node("inspiration_collect", inspiration_collect_node)
+    g.add_node("extract_patterns", extract_patterns_node)
+    g.add_node("build_prompt", build_prompt_node)
     # g.add_node("task_clarify", task_clarify_node) # Deprecated
     g.add_node("gather_context", gather_context_node)
     

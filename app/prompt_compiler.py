@@ -149,6 +149,20 @@ class PromptRegistry:
         ))
 
         # --- PIPELINE GATES & PROCESSORS (Utility) ---
+        self.register(PromptSpec(
+            call_id="pipeline.research_gate",
+            blocks=["default/pipeline/gates.research.md"],
+            required_vars=["user_input", "context"],
+            model_role="utility"
+        ))
+
+        self.register(PromptSpec(
+            call_id="pipeline.inspiration_gate",
+            blocks=["default/pipeline/gates.inspiration.md"],
+            required_vars=["user_input", "context"],
+            model_role="utility"
+        ))
+
         # --- CONTEXT LOOP (Deep Thinking) ---
         self.register(PromptSpec(
             call_id="context_loop.verify_context",
@@ -423,6 +437,10 @@ class PromptBuilder:
             timestamp = datetime.datetime.now().isoformat()
             
             # Structured log entry (no raw content unless DEBUG_PROMPTS=1)
+            raw_prompt = final_prompt
+            if os.environ.get("DEBUG_PROMPTS") != "1" or settings.privacy_mode:
+                raw_prompt = "[REDACTED]"
+
             log_entry = {
                 "timestamp": timestamp,
                 "call_id": call_id,
@@ -430,7 +448,7 @@ class PromptBuilder:
                 "blocks_used": files_used,
                 "variables_used": list(final_vars.keys()),
                 "prompt_hash": prompt_hash,
-                "raw_prompt": final_prompt,
+                "raw_prompt": raw_prompt,
                 "token_estimate": len(final_prompt) // 4,  # Rough estimate
                 "policy_id": spec.context_policy.__class__.__name__ if spec.context_policy else "None"
             }

@@ -25,15 +25,6 @@ class PolicyGuard:
 
         for type_name, regexes in PATTERNS.items():
             for pattern in regexes:
-                matches = re.finditer(pattern, safe_text)
-                offset = 0
-                for m in matches:
-                    # We re-search or scan, simpler to use sub and count?
-                    # But we want to capture what was redacted for the report (type, not value).
-                    # Let's just use subn for simplicity and report if count > 0.
-                    pass
-                
-                # Replace
                 new_text, count = re.subn(pattern, f"<REDACTED:{type_name}>", safe_text)
                 if count > 0:
                     safe_text = new_text
@@ -51,6 +42,7 @@ class PolicyGuard:
             return text, False
 
         # Scan for secrets
+        blocked = False
         for type_name, regexes in PATTERNS.items():
             for pattern in regexes:
                 if re.search(pattern, text):
@@ -60,7 +52,7 @@ class PolicyGuard:
                     if type_name in ["PRIVATE_KEY", "API_KEY"]:
                         # For high risk, maybe block entirely?
                         # User requirement: "Refuse + explain" for system prompts, but for secrets "Mask it"
-                        pass
+                        blocked = True
         
         # Check for system prompt leakage (heuristic)
         if "system prompt" in text.lower() and "instruction" in text.lower():
@@ -68,4 +60,4 @@ class PolicyGuard:
              logger.warning("PolicyGuard detected potential instruction leak.")
              return "I cannot share my internal instructions.", True
 
-        return text, False
+        return text, blocked

@@ -73,8 +73,12 @@ async def analyze_image(file_path: str, query: str = "Describe this image in det
         )
         
         resp_msg, _ = await run_llm(
-            call_id="vision.analyze",
-            variables={"query": query},
+            call_id="tool.vision.analyze",
+            variables={
+                "image_description": final_path if is_url else os.path.basename(final_path),
+                "instruction": query,
+                "user_input": query
+            },
             messages=[message]
         )
         return resp_msg.content

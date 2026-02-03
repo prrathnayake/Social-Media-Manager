@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 from dataclasses import dataclass, field, asdict
+from app.config import settings
 
 # Base logs directory
 LOGS_DIR = Path("logs")
@@ -177,8 +178,12 @@ class StructuredLogger:
         content += f"{'='*60}\n"
         content += f"Tier: {tier} | Model: {model or 'pending'}\n"
         content += f"Variables: {list(variables.keys())}\n"
+        payload_enabled = settings.log_llm_payloads and not settings.privacy_mode
         content += f"\n--- PROMPT ({len(prompt)} chars) ---\n"
-        content += prompt
+        if payload_enabled:
+            content += prompt
+        else:
+            content += "[PAYLOAD_LOGGING_DISABLED]"
         content += f"\n--- END PROMPT ---\n"
         
         self._write_log(LLM_DIR, content)
@@ -214,11 +219,15 @@ class StructuredLogger:
             content += " [CACHED]"
         content += f"\n\n--- RESPONSE ({len(response)} chars) ---\n"
         
-        # Truncate very long responses
-        if len(response) > 2000:
-            content += response[:2000] + f"\n... [truncated, {len(response)} total chars]"
+        payload_enabled = settings.log_llm_payloads and not settings.privacy_mode
+        if payload_enabled:
+            # Truncate very long responses
+            if len(response) > 2000:
+                content += response[:2000] + f"\n... [truncated, {len(response)} total chars]"
+            else:
+                content += response
         else:
-            content += response
+            content += "[PAYLOAD_LOGGING_DISABLED]"
             
         content += f"\n--- END RESPONSE ---\n"
         
