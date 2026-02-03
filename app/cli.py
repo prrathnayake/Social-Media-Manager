@@ -1140,7 +1140,12 @@ class CLIAgent:
                     logger.error(f"Failed to load state: {e}")
             
             import asyncio
-            out = asyncio.run(graph.ainvoke(state, config={"recursion_limit": 100}))
+            spinner_enabled = settings.cli_loading_animation and not self.ctx.thinking_mode and not settings.cli_show_events
+            if spinner_enabled:
+                with console.status("[dim]Processing...[/dim]", spinner="dots"):
+                    out = asyncio.run(graph.ainvoke(state, config={"recursion_limit": 100}))
+            else:
+                out = asyncio.run(graph.ainvoke(state, config={"recursion_limit": 100}))
             
             # Persist State (excluding heavy objects if any, but our state is simple dicts/strings)
             # Filter out non-serializable if needed (messages might be objects? No, TypedDict but LangGraph output dict uses objects?)

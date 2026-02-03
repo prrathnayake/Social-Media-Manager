@@ -48,6 +48,7 @@ class Settings(BaseModel):
     log_to_console: bool = os.getenv("LOG_TO_CONSOLE", "false").lower() == "true"
     cli_verbose: bool = os.getenv("CLI_VERBOSE", "false").lower() == "true"
     cli_show_events: bool = os.getenv("CLI_SHOW_EVENTS", "false").lower() == "true"
+    cli_loading_animation: bool = os.getenv("CLI_LOADING_ANIMATION", "true").lower() == "true"
     
     # Model Tier Configuration
     strong_model: str = os.getenv("OPENAI_STRONG_MODEL", "gpt-4o") # T2: Strategy/Reasoning
