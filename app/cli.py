@@ -10,6 +10,7 @@ import shutil
 import hashlib
 import difflib
 from typing import Optional, List
+from contextlib import contextmanager
 
 from rich.console import Console
 from rich.prompt import Prompt
@@ -113,17 +114,16 @@ class CLIAgent:
     def __init__(self):
         self.ctx = CLIContext()
         get_emitter().subscribe(self._on_event)
+        self._status_stack: List = []
         
         # Initialize Global Knowledge Store ONCE at startup
         from app.rag import GlobalRAG
-        if settings.cli_verbose:
-            console.print("[dim]Loading global knowledge...[/dim]")
         self._global_rag = GlobalRAG(settings.openai_api_key)
         try:
-            count = self._global_rag.ingest_knowledge_files()
-            if count > 0:
-                if settings.cli_verbose:
-                    console.print(f"[green]Loaded {count} knowledge chunks.[/green]")
+            with self._loading("Loading global knowledge..."):
+                count = self._global_rag.ingest_knowledge_files()
+            if count > 0 and settings.cli_verbose:
+                console.print(f"[green]Loaded {count} knowledge chunks.[/green]")
         except Exception as e:
             logger.warning(f"Failed to load global knowledge: {e}")
             self._global_rag = None
@@ -180,6 +180,19 @@ class CLIAgent:
             console.print("[bold]CLI Agent[/bold]")
             console.print("Type /help to see all commands.")
             console.print("Start by selecting a project: /project myproj")
+
+    @contextmanager
+    def _loading(self, message: str = "Processing..."):
+        if not settings.cli_loading_animation:
+            yield
+            return
+        status = console.status(f"[dim]{message}[/dim]", spinner="dots")
+        self._status_stack.append(status)
+        with status:
+            try:
+                yield
+            finally:
+                self._status_stack.pop()
 
     def _handle_command(self, text: str) -> bool:
         """Process slash commands. Returns False if exit requested."""
@@ -432,7 +445,8 @@ class CLIAgent:
         
         text = " ".join(args)
         rag = ProjectRAG(self.ctx.project_dir, settings.openai_api_key)
-        n = rag.ingest_texts([text], source="cli")
+        with self._loading("Ingesting knowledge..."):
+            n = rag.ingest_texts([text], source="cli")
         console.print(f"[green]Ingested[/green] {n} chunks.")
 
     def cmd_ingest_file(self, args: list[str]):
@@ -471,7 +485,8 @@ class CLIAgent:
                         content = raw.decode("latin-1", errors="ignore")
             
             rag = ProjectRAG(self.ctx.project_dir, settings.openai_api_key)
-            n = rag.ingest_texts([content], source=f"file:{os.path.basename(path)}")
+            with self._loading("Ingesting file..."):
+                n = rag.ingest_texts([content], source=f"file:{os.path.basename(path)}")
             
             audit_log.log_event("FILE_INGEST", details={"file": path, "chunks": n, "project": self.ctx.project})
             console.print(f"[green]Ingested[/green] {n} chunks from {path}")
@@ -496,8 +511,9 @@ class CLIAgent:
             return
             
         dest = safe_join(self.ctx.project_dir, "uploads", os.path.basename(path))
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copy2(path, dest)
+        with self._loading("Attaching file..."):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy2(path, dest)
         
         audit_log.log_event("FILE_ATTACH", details={"source": path, "dest": dest, "project": self.ctx.project})
         self.ctx.pending_attachments.append(dest)
@@ -832,7 +848,8 @@ class CLIAgent:
         from app.tools.image_utils import convert_format
         
         try:
-            result = convert_format(path, fmt, self.ctx.project_dir, user_id=self.ctx.user_id)
+            with self._loading("Converting image..."):
+                result = convert_format(path, fmt, self.ctx.project_dir, user_id=self.ctx.user_id)
             if "error" in result:
 
                 console.print(f"[red]{result['error']}[/red]")
@@ -863,12 +880,13 @@ class CLIAgent:
         from app.tools.image_utils import resize_image
         
         try:
-            result = resize_image(
-                path, 
-                self.ctx.project_dir, 
-                user_id=self.ctx.user_id, 
-                max_dimension=max_dim
-            )
+            with self._loading("Resizing image..."):
+                result = resize_image(
+                    path, 
+                    self.ctx.project_dir, 
+                    user_id=self.ctx.user_id, 
+                    max_dimension=max_dim
+                )
             if "error" in result:
                 console.print(f"[red]{result['error']}[/red]")
             else:
@@ -893,7 +911,8 @@ class CLIAgent:
         from app.tools.image_utils import create_thumbnail
         
         try:
-            result = create_thumbnail(path, self.ctx.project_dir, user_id=self.ctx.user_id)
+            with self._loading("Creating thumbnail..."):
+                result = create_thumbnail(path, self.ctx.project_dir, user_id=self.ctx.user_id)
             if "error" in result:
                 console.print(f"[red]{result['error']}[/red]")
             else:
@@ -1019,12 +1038,13 @@ class CLIAgent:
         from app.tools.pdf_utils import extract_text
         
         try:
-            result = extract_text(
-                path, 
-                self.ctx.project_dir, 
-                user_id=self.ctx.user_id, 
-                pages=pages
-            )
+            with self._loading("Extracting PDF text..."):
+                result = extract_text(
+                    path, 
+                    self.ctx.project_dir, 
+                    user_id=self.ctx.user_id, 
+                    pages=pages
+                )
             if "error" in result:
                 console.print(f"[red]{result['error']}[/red]")
             else:
@@ -1140,11 +1160,7 @@ class CLIAgent:
                     logger.error(f"Failed to load state: {e}")
             
             import asyncio
-            spinner_enabled = settings.cli_loading_animation and not self.ctx.thinking_mode and not settings.cli_show_events
-            if spinner_enabled:
-                with console.status("[dim]Processing...[/dim]", spinner="dots"):
-                    out = asyncio.run(graph.ainvoke(state, config={"recursion_limit": 100}))
-            else:
+            with self._loading("Processing..."):
                 out = asyncio.run(graph.ainvoke(state, config={"recursion_limit": 100}))
             
             # Persist State (excluding heavy objects if any, but our state is simple dicts/strings)
@@ -1217,26 +1233,26 @@ class CLIAgent:
         index_exists = os.path.exists(rag.index_dir)
         
         if current_fp != stored_fp or not index_exists:
-            console.print("[dim]Syncing knowledge...[/dim]")
             count = 0
-            for root, _, files in os.walk(k_dir):
-                 for f in files:
-                    if f.lower().endswith((".pdf", ".txt", ".md")):
-                        try:
-                            path = os.path.join(root, f)
-                            content = ""
-                            if f.endswith(".pdf"):
-                                from pypdf import PdfReader
-                                content = "\n".join([p.extract_text() for p in PdfReader(path).pages])
-                            else:
-                                with open(path, "r", encoding="utf-8") as file:
-                                    content = file.read()
-                            
-                            if content.strip():
-                                rag.ingest_texts([content], source=f"global:{f}")
-                                count += 1
-                        except Exception as e:
-                            logger.error(f"Sync failed for {f}: {e}")
+            with self._loading("Syncing knowledge..."):
+                for root, _, files in os.walk(k_dir):
+                     for f in files:
+                        if f.lower().endswith((".pdf", ".txt", ".md")):
+                            try:
+                                path = os.path.join(root, f)
+                                content = ""
+                                if f.endswith(".pdf"):
+                                    from pypdf import PdfReader
+                                    content = "\n".join([p.extract_text() for p in PdfReader(path).pages])
+                                else:
+                                    with open(path, "r", encoding="utf-8") as file:
+                                        content = file.read()
+                                
+                                if content.strip():
+                                    rag.ingest_texts([content], source=f"global:{f}")
+                                    count += 1
+                            except Exception as e:
+                                logger.error(f"Sync failed for {f}: {e}")
             
             store.set_metadata("knowledge_fingerprint", current_fp)
             if count: console.print(f"[green]Synced {count} files.[/green]")
